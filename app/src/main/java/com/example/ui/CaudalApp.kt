@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -33,12 +34,15 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -287,25 +291,38 @@ fun CaudalApp(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
                             if (!useRail) {
-                                NavigationBar(
-                                    windowInsets = WindowInsets.navigationBars,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    tonalElevation = 4.dp
-                                ) {
-                                    TopDestinations.forEach { dest ->
-                                        val selected = currentRoute == dest.route
-                                        NavigationBarItem(
-                                            selected = selected,
-                                            onClick = { navigateTo(dest.route) },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes)
-                                                )
-                                            },
-                                            label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                            modifier = Modifier.testTag("nav_${dest.route}")
-                                        )
+                                Column {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    )
+                                    NavigationBar(
+                                        windowInsets = WindowInsets.navigationBars,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        tonalElevation = 0.dp
+                                    ) {
+                                        TopDestinations.forEach { dest ->
+                                            val selected = currentRoute == dest.route
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = { navigateTo(dest.route) },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        contentDescription = stringResource(dest.labelRes)
+                                                    )
+                                                },
+                                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                ),
+                                                modifier = Modifier.testTag("nav_${dest.route}")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -322,8 +339,8 @@ fun CaudalApp(
                                             contentDescription = null
                                         )
                                     },
-                                    text = { Text("Registro rápido") },
-                                    shape = RoundedCornerShape(18.dp),
+                                    text = { Text("Registrar", style = MaterialTheme.typography.labelLarge) },
+                                    shape = CircleShape,
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.testTag("fab_add_transaction")
@@ -333,7 +350,7 @@ fun CaudalApp(
                                     onClick = {
                                         activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
                                     },
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = CircleShape,
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.testTag("fab_add_transaction")
@@ -353,7 +370,7 @@ fun CaudalApp(
                         ) {
                             if (useRail) {
                                 NavigationRail(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                     modifier = Modifier.fillMaxHeight()
                                 ) {
                                     Spacer(Modifier.height(12.dp))
@@ -368,7 +385,14 @@ fun CaudalApp(
                                                     contentDescription = stringResource(dest.labelRes)
                                                 )
                                             },
-                                            label = { Text(stringResource(dest.labelRes)) }
+                                            label = { Text(stringResource(dest.labelRes)) },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         )
                                     }
                                 }
@@ -425,7 +449,8 @@ fun CaudalApp(
                                             onAddTransaction = { activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE) },
                                             onEditTransaction = { activeSheet = ActiveSheet.Transaction(it, it.transactionType) },
                                             onRestoreTransaction = { viewModel.restoreTransaction(it) },
-                                            onPermanentDeleteTransaction = { viewModel.permanentlyDeleteTransaction(it) }
+                                            onPermanentDeleteTransaction = { viewModel.permanentlyDeleteTransaction(it) },
+                                            onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
                                     }
 
@@ -441,7 +466,8 @@ fun CaudalApp(
                                             onAddRecurring = { activeSheet = ActiveSheet.RecurringEdit(null) },
                                             onEditRecurring = { activeSheet = ActiveSheet.RecurringEdit(it) },
                                             onPayRecurring = { viewModel.payRecurring(it) },
-                                            onToggleRecurringUnused = { viewModel.toggleRecurringUnused(it) }
+                                            onToggleRecurringUnused = { viewModel.toggleRecurringUnused(it) },
+                                            onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
                                     }
 
@@ -457,7 +483,8 @@ fun CaudalApp(
                                             onContributeGoal = { activeSheet = ActiveSheet.GoalContribute(it) },
                                             onAddDebt = { activeSheet = ActiveSheet.DebtEdit(null) },
                                             onEditDebt = { activeSheet = ActiveSheet.DebtEdit(it) },
-                                            onPayDebt = { activeSheet = ActiveSheet.DebtPay(it) }
+                                            onPayDebt = { activeSheet = ActiveSheet.DebtPay(it) },
+                                            onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
                                     }
 
@@ -474,7 +501,8 @@ fun CaudalApp(
                                                 ExportImportUtils.exportExecutivePdf(context, data).onFailure {
                                                     scope.launch { snackbarHostState.showSnackbar("No se pudo generar el PDF.") }
                                                 }
-                                            }
+                                            },
+                                            onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
                                     }
                                 }

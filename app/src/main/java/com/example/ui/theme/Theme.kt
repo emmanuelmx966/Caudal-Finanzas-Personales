@@ -79,16 +79,19 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = InkMuted,
     surfaceContainerLowest = CardSurfaceLight,
-    surfaceContainerLow = Color(0xFFFBFBF8),
-    surfaceContainer = CardSurfaceLight,
-    surfaceContainerHigh = Color(0xFFF2F0EA),
-    surfaceContainerHighest = SurfaceVariantLight,
+    surfaceContainerLow = SurfaceContainerLowLight,
+    surfaceContainer = SurfaceContainerLight,
+    surfaceContainerHigh = SurfaceContainerHighLight,
+    surfaceContainerHighest = SurfaceContainerHighestLight,
     outline = OutlineLight,
     outlineVariant = OutlineVariantLight,
     error = ExpenseCoral,
     onError = Color.White,
     errorContainer = ExpenseCoralContainer,
-    onErrorContainer = Color(0xFF5F140E)
+    onErrorContainer = OnExpenseCoralContainer,
+    inverseSurface = Color(0xFF2F312F),
+    inverseOnSurface = Color(0xFFF1F1EE),
+    inversePrimary = Color(0xFFA5D0B9)
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -102,30 +105,35 @@ private val DarkColorScheme = darkColorScheme(
     onSecondaryContainer = OnChampagneGoldContainerDark,
     tertiary = TealTertiaryDark,
     onTertiary = OnTealTertiaryDark,
+    tertiaryContainer = TertiaryContainerDark,
+    onTertiaryContainer = OnTertiaryContainerDark,
     background = PineBackground,
     onBackground = InkIvory,
     surface = PineSurface,
     onSurface = InkIvory,
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = InkMutedDark,
-    surfaceContainerLowest = Color(0xFF0A0F0D),
-    surfaceContainerLow = Color(0xFF121B17),
+    surfaceContainerLowest = SurfaceContainerLowestDark,
+    surfaceContainerLow = SurfaceContainerLowDark,
     surfaceContainer = CardSurfaceDark,
-    surfaceContainerHigh = Color(0xFF1B2822),
-    surfaceContainerHighest = SurfaceVariantDark,
+    surfaceContainerHigh = SurfaceContainerHighDark,
+    surfaceContainerHighest = SurfaceContainerHighestDark,
     outline = OutlineDark,
     outlineVariant = OutlineVariantDark,
     error = ExpenseCoralDark,
-    onError = Color(0xFF4B120E),
+    onError = Color(0xFF690005),
     errorContainer = ExpenseCoralContainerDark,
-    onErrorContainer = Color(0xFFFFD6D2)
+    onErrorContainer = Color(0xFFFFDAD6),
+    inverseSurface = InkIvory,
+    inverseOnSurface = Color(0xFF2F312F),
+    inversePrimary = Color(0xFF3F6653)
 )
 
 val CaudalShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 object CaudalThemeExtras {

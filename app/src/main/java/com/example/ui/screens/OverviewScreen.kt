@@ -65,6 +65,7 @@ import com.example.data.TransactionType
 import com.example.ui.FinanceDashboardData
 import com.example.ui.components.AnimatedLinearMeter
 import com.example.ui.components.CategoryBadge
+import com.example.ui.components.CaudalBrandHeader
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.SectionHeader
@@ -104,10 +105,33 @@ fun OverviewScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Header greeting
+        // Stitch Brand Header (Logo Caudal + avatar iniciales)
+        item {
+            CaudalBrandHeader(
+                displayName = data.profile.displayName,
+                onOpenProfile = onOpenProfile,
+                trailingAction = {
+                    IconButton(
+                        onClick = onNavigateToCalendar,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .testTag("header_open_calendar")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = "Calendario de flujo",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            )
+        }
+
+        // Greeting + Pill CTA (Stitch InicioDashboard)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -117,46 +141,140 @@ fun OverviewScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Hola, $firstName",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = FormatUtils.formatMonthLabel(data.selectedMonthKey),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Tu pulso financiero",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = onOpenProfile,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .testTag("open_profile_button")
+                Spacer(Modifier.width(12.dp))
+                Button(
+                    onClick = { onQuickAddTransaction(TransactionType.EXPENSE) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.testTag("hero_register_pill")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = stringResource(R.string.cd_profile_settings),
-                        tint = MaterialTheme.colorScheme.onSurface
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Registrar", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
 
-        // Command Center Hero: Safe to Spend ("Saldo Seguro") primary, Net Worth secondary
+        // Command Center Hero: Disponible hoy (Safe to Spend) + monthly budget bar
         item {
+            val budgetPct = if (data.totalBudgetLimitCents > 0L) {
+                ((data.totalBudgetSpentCents.toFloat() / data.totalBudgetLimitCents.toFloat()) * 100f).toInt().coerceIn(0, 999)
+            } else null
             NetWorthHeroCard(
                 safeToSpendCents = safeToSpend,
                 netWorthCents = data.netWorthCents,
                 assetsCents = data.totalAssetsCents,
                 liabilitiesCents = data.totalLiabilitiesCents,
                 monthNetCents = data.monthNetCents,
+                monthLabel = FormatUtils.formatMonthLabel(data.selectedMonthKey),
+                budgetUsedPct = budgetPct,
                 currencySymbol = data.currencySymbol,
                 hideBalances = data.hideBalances,
                 onToggleHide = onToggleHideBalances,
                 onOpenCalendar = onNavigateToCalendar
             )
+        }
+
+        // Stitch 2-column Ingresos / Gastos KPI strip
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EditorialCard(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Ingresos",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = null,
+                                tint = semantics.income,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = FormatUtils.formatMoney(data.monthIncomeCents, data.currencySymbol, data.hideBalances),
+                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Ahorro ${data.monthSavingsRatePct}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantics.income
+                        )
+                    }
+                }
+                EditorialCard(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Gastos",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = null,
+                                tint = semantics.expense,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = FormatUtils.formatMoney(data.monthExpenseCents, data.currencySymbol, data.hideBalances),
+                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (data.monthNetCents >= 0) "En balance" else "Sobre ingresos",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (data.monthNetCents >= 0) semantics.income else semantics.expense
+                        )
+                    }
+                }
+            }
         }
 
         if (topInsight != null) {
@@ -532,6 +650,8 @@ private fun NetWorthHeroCard(
     assetsCents: Long,
     liabilitiesCents: Long,
     monthNetCents: Long,
+    monthLabel: String,
+    budgetUsedPct: Int?,
     currencySymbol: String,
     hideBalances: Boolean,
     onToggleHide: () -> Unit,
@@ -540,7 +660,7 @@ private fun NetWorthHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(HeroEmeraldTop, HeroEmeraldMid, HeroEmeraldDeep)
@@ -558,30 +678,31 @@ private fun NetWorthHeroCard(
                 moveTo(w * 0.58f, h * 1.08f)
                 cubicTo(w * 0.78f, h * 0.5f, w * 0.9f, h * 0.92f, w * 1.08f, h * 0.32f)
             }
-            drawPath(path1, color = HeroGoldAccent.copy(alpha = 0.22f), style = Stroke(width = 2.dp.toPx()))
-            drawPath(path2, color = HeroMintHighlight.copy(alpha = 0.16f), style = Stroke(width = 1.5.dp.toPx()))
+            drawPath(path1, color = HeroGoldAccent.copy(alpha = 0.16f), style = Stroke(width = 2.dp.toPx()))
+            drawPath(path2, color = HeroMintHighlight.copy(alpha = 0.12f), style = Stroke(width = 1.5.dp.toPx()))
         }
 
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(22.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Saldo seguro hoy",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "Disponible para gastar hoy",
+                    style = MaterialTheme.typography.labelLarge,
                     color = HeroMintHighlight
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenCalendar,
-                        modifier = Modifier.testTag("hero_open_calendar")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.12f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = "Calendario de flujo",
-                            tint = Color.White.copy(alpha = 0.9f)
+                        Text(
+                            text = monthLabel.substringBefore(" "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HeroMintHighlight,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                     IconButton(
@@ -597,42 +718,82 @@ private fun NetWorthHeroCard(
                 }
             }
 
-            Text(
-                text = FormatUtils.formatMoney(safeToSpendCents, currencySymbol, hidden = hideBalances),
-                style = MaterialTheme.typography.displayLarge,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(onClick = onToggleHide)
-            )
-
-            Spacer(Modifier.height(6.dp))
-
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f)
+                Text(
+                    text = FormatUtils.formatMoney(safeToSpendCents, currencySymbol, hidden = hideBalances),
+                    style = MaterialTheme.typography.displayMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).clickable(onClick = onToggleHide)
+                )
+            }
+
+            if (budgetUsedPct != null) {
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
                 ) {
-                    Text(
-                        text = "Patrimonio: ${FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth((budgetUsedPct / 100f).coerceIn(0f, 1f))
+                            .height(8.dp)
+                            .clip(CircleShape)
+                            .background(HeroGoldAccent)
                     )
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.10f)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = FormatUtils.formatMoney(monthNetCents, currencySymbol, hidden = hideBalances, showSign = true),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (monthNetCents >= 0) HeroMintHighlight else Color(0xFFFCA5A5),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = "$budgetUsedPct% usado este mes",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HeroMintHighlight
                     )
+                    Text(
+                        text = "Patrimonio: ${FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "Patrimonio: ${FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.10f)
+                    ) {
+                        Text(
+                            text = FormatUtils.formatMoney(monthNetCents, currencySymbol, hidden = hideBalances, showSign = true),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (monthNetCents >= 0) HeroMintHighlight else Color(0xFFFFDAD6),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 

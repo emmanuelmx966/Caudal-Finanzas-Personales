@@ -46,6 +46,7 @@ import com.example.data.FormatUtils
 import com.example.data.TransactionRecord
 import com.example.data.TransactionType
 import com.example.ui.FinanceDashboardData
+import com.example.ui.components.CaudalBrandHeader
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MonthSelectorBar
@@ -71,6 +72,7 @@ fun TransactionsScreen(
     onEditTransaction: (TransactionRecord) -> Unit,
     onRestoreTransaction: (TransactionRecord) -> Unit,
     onPermanentDeleteTransaction: (TransactionRecord) -> Unit,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -121,9 +123,15 @@ fun TransactionsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            CaudalBrandHeader(
+                displayName = data.profile.displayName,
+                onOpenProfile = onOpenProfile
+            )
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -188,8 +188,8 @@ fun TransactionEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (existing == null) "Nuevo movimiento" else "Editar movimiento",
-                    style = MaterialTheme.typography.headlineSmall
+                    text = if (existing == null) "Registrar movimiento" else "Editar movimiento",
+                    style = MaterialTheme.typography.titleLarge
                 )
                 if (existing != null && onDelete != null) {
                     IconButton(onClick = { confirmDelete = true }) {
@@ -236,8 +236,9 @@ fun TransactionEditorSheet(
 
             // Large Amount Readout + Calculator-Style Numeric Keypad (3-tap flow)
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tx_amount_input")
@@ -475,13 +476,17 @@ fun TransactionEditorSheet(
                         }
                     }
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag("tx_save_button")
             ) {
-                Text(stringResource(R.string.action_save), fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (existing == null) "Guardar movimiento" else stringResource(R.string.action_save),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

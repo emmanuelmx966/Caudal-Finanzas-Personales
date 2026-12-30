@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FileDownload
@@ -45,10 +46,12 @@ import com.example.data.TransactionType
 import com.example.ui.FinanceDashboardData
 import com.example.ui.components.CashflowBarChart
 import com.example.ui.components.CategoryDonutChart
+import com.example.ui.components.CaudalBrandHeader
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MonthlyExpenseHeatmap
 import com.example.ui.components.SavingsLineAreaChart
+import com.example.ui.components.SegmentedTabRow
 import com.example.ui.theme.CaudalThemeExtras
 
 @Composable
@@ -57,6 +60,7 @@ fun AnalyticsScreen(
     onAddTransaction: () -> Unit,
     onExportCsv: () -> Unit,
     onExportPdf: () -> Unit,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -97,9 +101,15 @@ fun AnalyticsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        item {
+            CaudalBrandHeader(
+                displayName = data.profile.displayName,
+                onOpenProfile = onOpenProfile
+            )
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -139,7 +149,7 @@ fun AnalyticsScreen(
             ) {
                 OutlinedButton(
                     onClick = onExportCsv,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f).height(48.dp).testTag("analytics_export_csv_btn")
                 ) {
                     Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -148,7 +158,7 @@ fun AnalyticsScreen(
                 }
                 OutlinedButton(
                     onClick = onExportPdf,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f).height(48.dp).testTag("analytics_export_pdf_btn")
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -158,23 +168,16 @@ fun AnalyticsScreen(
             }
         }
 
-        // Period selector chips
+        // Period selector pill tabs (Stitch Analisis.html)
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val labels = listOf("Este mes", "3 meses", "6 meses", "Todo")
-                labels.forEachIndexed { idx, label ->
-                    item {
-                        FilterChip(
-                            selected = periodOption == idx,
-                            onClick = {
-                                periodOption = idx
-                                selectedExpenseKey = null
-                            },
-                            label = { Text(label) }
-                        )
-                    }
+            SegmentedTabRow(
+                options = listOf("Mes", "3M", "6M", "Todo"),
+                selectedIndex = periodOption,
+                onSelect = {
+                    periodOption = it
+                    selectedExpenseKey = null
                 }
-            }
+            )
         }
 
         // KPI Grid

@@ -50,6 +50,7 @@ import com.example.data.SavingsGoal
 import com.example.ui.FinanceDashboardData
 import com.example.ui.components.AnimatedLinearMeter
 import com.example.ui.components.CategoryBadge
+import com.example.ui.components.CaudalBrandHeader
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.SectionHeader
@@ -71,6 +72,7 @@ fun AccountsScreen(
     onAddDebt: () -> Unit,
     onEditDebt: (Debt) -> Unit,
     onPayDebt: (Debt) -> Unit,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -79,9 +81,15 @@ fun AccountsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        item {
+            CaudalBrandHeader(
+                displayName = data.profile.displayName,
+                onOpenProfile = onOpenProfile
+            )
+        }
         item {
             Text(
                 text = "Cuentas y Patrimonio",
