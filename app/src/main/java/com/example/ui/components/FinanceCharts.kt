@@ -34,12 +34,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import com.example.data.CategoryCatalog
+import com.example.data.CustomCategory
 import com.example.data.FormatUtils
 import com.example.ui.CategoryBreakdownItem
 import com.example.ui.MonthlySeriesPoint
 import com.example.ui.theme.CaudalThemeExtras
+import java.util.Calendar
 import kotlin.math.max
+import kotlin.random.Random
 
 @Composable
 fun CategoryDonutChart(
@@ -49,7 +60,8 @@ fun CategoryDonutChart(
     hideBalances: Boolean,
     selectedCategoryKey: String?,
     onSelectCategory: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customCategories: List<CustomCategory> = emptyList()
 ) {
     val selectedItem = items.firstOrNull { it.categoryKey == selectedCategoryKey }
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -91,7 +103,7 @@ fun CategoryDonutChart(
                     val sweep = (rawSweep - gap).coerceAtLeast(1f)
                     val isSelected = selectedCategoryKey == item.categoryKey
                     val dimmed = selectedCategoryKey != null && !isSelected
-                    val color = CategoryCatalog.find(item.categoryKey).color.copy(
+                    val color = CategoryCatalog.find(item.categoryKey, customCategories).color.copy(
                         alpha = if (dimmed) 0.28f else 1f
                     )
                     drawArc(
@@ -144,7 +156,7 @@ fun CategoryDonutChart(
 
         Spacer(Modifier.height(12.dp))
         items.forEach { item ->
-            val cat = CategoryCatalog.find(item.categoryKey)
+            val cat = CategoryCatalog.find(item.categoryKey, customCategories)
             val isSelected = selectedCategoryKey == item.categoryKey
             Row(
                 modifier = Modifier
@@ -348,3 +360,220 @@ fun AnimatedLinearMeter(
         )
     }
 }
+
+@Composable
+fun SavingsLineAreaChart(
+    points: List<MonthlySeriesPoint>,
+    currencySymbol: String,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    if (points.isEmpty()) return
+
+    val minVal = (points.minOf { it.cumulativeSavingsCents }).coerceAtMost(0L).toFloat()
+    val maxVal = (points.maxOf { it.cumulativeSavingsCents }).coerceAtLeast(1L).toFloat()
+    val range = (maxVal - minVal).coerceAtLeast(1f)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(148.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val padY = 12.dp.toPx()
+            val usableH = (h - padY * 2f).coerceAtLeast(1f)
+
+            for (i in 0..2) {
+                val y = padY + usableH * (i / 2f)
+                drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1.dp.toPx())
+            }
+
+            val stepX = if (points.size > 1) w / (points.size - 1).toFloat() else w
+            val coords = points.mapIndexed { idx, p ->
+                val x = if (points.size > 1) idx * stepX else w / 2f
+                val y = padY + usableH * (1f - (p.cumulativeSavingsCents.toFloat() - minVal) / range)
+                Offset(x, y)
+            }
+
+            val linePath = Path().apply {
+                moveTo(coords.first().x, coords.first().y)
+                coords.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            val areaPath = Path().apply {
+                addPath(linePath)
+                lineTo(coords.last().x, h)
+                lineTo(coords.first().x, h)
+                close()
+            }
+
+            drawPath(
+                path = areaPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f))
+                )
+            )
+            drawPath(
+                path = linePath,
+                color = lineColor,
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            )
+            coords.forEach { pt ->
+                drawCircle(color = lineColor, radius = 4.dp.toPx(), center = pt)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            points.forEach { pt ->
+                Text(
+                    text = pt.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val last = points.last()
+        Text(
+            text = "Ahorro acumulado (6 meses): ${FormatUtils.formatMoney(last.cumulativeSavingsCents, currencySymbol, hidden = hideBalances, showSign = true)}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+fun MonthlyExpenseHeatmap(
+    monthKey: String,
+    dailyExpenses: Map<Int, Long>,
+    currencySymbol: String,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val parts = monthKey.split("-")
+    val year = parts.getOrNull(0)?.toIntOrNull() ?: Calendar.getInstance().get(Calendar.YEAR)
+    val month = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
+    val daysInMonth = remember(year, month) {
+        Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+    val maxDay = (dailyExpenses.values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val heatBase = CaudalThemeExtras.colors.expense
+    val emptyColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val rows = (1..daysInMonth).chunked(7)
+        rows.forEach { week ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                week.forEach { day ->
+                    val amount = dailyExpenses[day] ?: 0L
+                    val ratio = if (amount <= 0L) 0f else (amount.toFloat() / maxDay.toFloat()).coerceIn(0.18f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (amount <= 0L) emptyColor else heatBase.copy(alpha = 0.16f + ratio * 0.72f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = day.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (amount > 0L) FontWeight.Bold else FontWeight.Normal,
+                            color = if (ratio > 0.55f) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                repeat(7 - week.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Días con gasto: ${dailyExpenses.size} de $daysInMonth",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Pico: ${FormatUtils.formatCompactMoney(dailyExpenses.values.maxOrNull() ?: 0L, currencySymbol, hideBalances)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private data class ConfettiPiece(
+    val xFraction: Float,
+    val speed: Float,
+    val radius: Float,
+    val color: Color,
+    val phase: Float
+)
+
+@Composable
+fun GoalConfettiOverlay(
+    triggerKey: Int,
+    onFinished: () -> Unit
+) {
+    val progress = remember(triggerKey) { Animatable(0f) }
+    val pieces = remember(triggerKey) {
+        val rng = Random(triggerKey + 17)
+        val palette = listOf(
+            Color(0xFF148259),
+            Color(0xFFD9A441),
+            Color(0xFF2B6CB0),
+            Color(0xFFA44A68),
+            Color(0xFF0B422D)
+        )
+        List(56) {
+            ConfettiPiece(
+                xFraction = rng.nextFloat(),
+                speed = 0.7f + rng.nextFloat() * 0.9f,
+                radius = 5f + rng.nextFloat() * 6f,
+                color = palette[it % palette.size],
+                phase = rng.nextFloat() * 6.28f
+            )
+        }
+    }
+
+    LaunchedEffect(triggerKey) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, animationSpec = tween(durationMillis = 2200, easing = LinearEasing))
+        onFinished()
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val t = progress.value
+        val alpha = (1f - t * 0.65f).coerceIn(0f, 1f)
+        pieces.forEach { p ->
+            val x = size.width * p.xFraction + kotlin.math.sin((t * 8f) + p.phase) * 28f
+            val y = (t * size.height * 1.25f * p.speed) - 40f
+            drawCircle(
+                color = p.color.copy(alpha = alpha),
+                radius = p.radius,
+                center = Offset(x, y)
+            )
+        }
+    }
+}
+

@@ -57,6 +57,10 @@ service cloud.firestore {
       return ms is int && ms >= 0 && ms <= 4102444800000;
     }
 
+    function isValidBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
     // --- Validation Helpers ---
 
     function isValidUserProfile(data) {
@@ -67,6 +71,11 @@ service cloud.firestore {
              (!('monthlyBudgetGoalCents' in data) || isValidCentsNonNegative(data.monthlyBudgetGoalCents)) &&
              data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
              data.hideBalances is bool &&
+             (!('dateFormat' in data) || data.dateFormat in ['DMY', 'MDY']) &&
+             (!('firstDayOfWeek' in data) || data.firstDayOfWeek in ['MONDAY', 'SUNDAY']) &&
+             (!('savingsGoalPct' in data) || (data.savingsGoalPct is int && data.savingsGoalPct >= 0 && data.savingsGoalPct <= 100)) &&
+             (!('onboardingDone' in data) || data.onboardingDone is bool) &&
+             (!('secureScreenEnabled' in data) || data.secureScreenEnabled is bool) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -79,6 +88,12 @@ service cloud.firestore {
              isValidHexColor(data.colorHex) &&
              data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 32 &&
              data.includedInNetWorth is bool &&
+             (!('archived' in data) || data.archived is bool) &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 40)) &&
+             (!('statementDay' in data) || (data.statementDay is int && data.statementDay >= 1 && data.statementDay <= 31)) &&
+             (!('paymentDueDay' in data) || (data.paymentDueDay is int && data.paymentDueDay >= 1 && data.paymentDueDay <= 31)) &&
+             (!('investmentKind' in data) || (data.investmentKind is string && data.investmentKind.size() <= 40)) &&
+             (!('linkedGoalId' in data) || isValidId(data.linkedGoalId)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -86,22 +101,29 @@ service cloud.firestore {
     function isValidTransaction(data) {
       return data.type in ['EXPENSE', 'INCOME', 'TRANSFER'] &&
              isValidCentsPositive(data.amountCents) &&
-             data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 40 &&
+             data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 60 &&
              isValidId(data.accountId) &&
              (!('toAccountId' in data) || isValidId(data.toAccountId)) &&
              (data.type != 'TRANSFER' || ('toAccountId' in data && data.toAccountId != data.accountId)) &&
              data.note is string && data.note.size() <= 200 &&
              isValidEpochMillis(data.dateMillis) &&
              (!('recurringId' in data) || isValidId(data.recurringId)) &&
+             (!('feeCents' in data) || isValidCentsNonNegative(data.feeCents)) &&
+             (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 40)) &&
+             (!('tags' in data) || isValidBoundedStringList(data.tags, 10)) &&
+             (!('deleted' in data) || data.deleted is bool) &&
+             (!('deletedAtMillis' in data) || isValidEpochMillis(data.deletedAtMillis)) &&
+             (!('clientRequestId' in data) || isValidId(data.clientRequestId)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
 
     function isValidBudget(data) {
-      return data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 40 &&
+      return data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 60 &&
              isValidCentsPositive(data.monthlyLimitCents) &&
              data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
              data.alertThresholdPct is int && data.alertThresholdPct >= 50 && data.alertThresholdPct <= 100 &&
+             (!('rollover' in data) || data.rollover is bool) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -113,6 +135,8 @@ service cloud.firestore {
              (!('targetDateMillis' in data) || isValidEpochMillis(data.targetDateMillis)) &&
              isValidHexColor(data.colorHex) &&
              data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 32 &&
+             (!('accountId' in data) || isValidId(data.accountId)) &&
+             (!('priority' in data) || (data.priority is int && data.priority >= 1 && data.priority <= 10)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -124,6 +148,7 @@ service cloud.firestore {
              isValidCentsNonNegative(data.remainingAmountCents) &&
              data.remainingAmountCents <= data.totalAmountCents &&
              data.interestRatePct is number && data.interestRatePct >= 0 && data.interestRatePct <= 200 &&
+             (!('interestType' in data) || data.interestType in ['FIXED', 'VARIABLE']) &&
              isValidCentsNonNegative(data.minimumPaymentCents) &&
              data.dueDayOfMonth is int && data.dueDayOfMonth >= 1 && data.dueDayOfMonth <= 31 &&
              data.counterparty is string && data.counterparty.size() <= 80 &&
@@ -135,11 +160,22 @@ service cloud.firestore {
       return data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
              data.type in ['EXPENSE', 'INCOME'] &&
              isValidCentsPositive(data.amountCents) &&
-             data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 40 &&
+             data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 60 &&
              isValidId(data.accountId) &&
              data.frequency in ['WEEKLY', 'BIWEEKLY', 'MONTHLY', 'YEARLY'] &&
              isValidEpochMillis(data.nextDueMillis) &&
              data.active is bool &&
+             (!('unused' in data) || data.unused is bool) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomCategory(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.type in ['EXPENSE', 'INCOME'] &&
+             isValidHexColor(data.colorHex) &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 32 &&
+             (!('subcategories' in data) || isValidBoundedStringList(data.subcategories, 10)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -152,14 +188,14 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['displayName', 'currencyCode', 'currencySymbol', 'themeMode', 'hideBalances', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['displayName', 'email', 'currencyCode', 'currencySymbol', 'monthlyBudgetGoalCents', 'themeMode', 'hideBalances', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['displayName', 'email', 'currencyCode', 'currencySymbol', 'monthlyBudgetGoalCents', 'themeMode', 'hideBalances', 'dateFormat', 'firstDayOfWeek', 'savingsGoalPct', 'onboardingDone', 'secureScreenEnabled', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'currencyCode', 'currencySymbol', 'monthlyBudgetGoalCents', 'themeMode', 'hideBalances', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'currencyCode', 'currencySymbol', 'monthlyBudgetGoalCents', 'themeMode', 'hideBalances', 'dateFormat', 'firstDayOfWeek', 'savingsGoalPct', 'onboardingDone', 'secureScreenEnabled', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -171,14 +207,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(accountId) &&
                          incoming().keys().hasAll(['name', 'type', 'balanceCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'archived', 'referenceNumber', 'statementDay', 'paymentDueDay', 'investmentKind', 'linkedGoalId', 'createdAt', 'updatedAt']) &&
                          isValidAccount(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(accountId) &&
                          isValidAccount(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'archived', 'referenceNumber', 'statementDay', 'paymentDueDay', 'investmentKind', 'linkedGoalId', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(accountId);
       }
@@ -191,14 +227,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(transactionId) &&
                          incoming().keys().hasAll(['type', 'amountCents', 'categoryKey', 'accountId', 'note', 'dateMillis', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'feeCents', 'subcategory', 'tags', 'deleted', 'deletedAtMillis', 'clientRequestId', 'createdAt', 'updatedAt']) &&
                          isValidTransaction(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(transactionId) &&
                          isValidTransaction(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'feeCents', 'subcategory', 'tags', 'deleted', 'deletedAtMillis', 'clientRequestId', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(transactionId);
       }
@@ -211,14 +247,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(budgetId) &&
                          incoming().keys().hasAll(['categoryKey', 'monthlyLimitCents', 'monthKey', 'alertThresholdPct', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['categoryKey', 'monthlyLimitCents', 'monthKey', 'alertThresholdPct', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['categoryKey', 'monthlyLimitCents', 'monthKey', 'alertThresholdPct', 'rollover', 'createdAt', 'updatedAt']) &&
                          isValidBudget(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(budgetId) &&
                          isValidBudget(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['categoryKey', 'monthlyLimitCents', 'monthKey', 'alertThresholdPct', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['categoryKey', 'monthlyLimitCents', 'monthKey', 'alertThresholdPct', 'rollover', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(budgetId);
       }
@@ -231,14 +267,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(goalId) &&
                          incoming().keys().hasAll(['name', 'targetAmountCents', 'currentAmountCents', 'colorHex', 'iconKey', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'targetAmountCents', 'currentAmountCents', 'targetDateMillis', 'colorHex', 'iconKey', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'targetAmountCents', 'currentAmountCents', 'targetDateMillis', 'colorHex', 'iconKey', 'accountId', 'priority', 'createdAt', 'updatedAt']) &&
                          isValidSavingsGoal(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(goalId) &&
                          isValidSavingsGoal(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'targetAmountCents', 'currentAmountCents', 'targetDateMillis', 'colorHex', 'iconKey', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'targetAmountCents', 'currentAmountCents', 'targetDateMillis', 'colorHex', 'iconKey', 'accountId', 'priority', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(goalId);
       }
@@ -251,14 +287,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(debtId) &&
                          incoming().keys().hasAll(['name', 'direction', 'totalAmountCents', 'remainingAmountCents', 'interestRatePct', 'minimumPaymentCents', 'dueDayOfMonth', 'counterparty', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'direction', 'totalAmountCents', 'remainingAmountCents', 'interestRatePct', 'minimumPaymentCents', 'dueDayOfMonth', 'counterparty', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'direction', 'totalAmountCents', 'remainingAmountCents', 'interestRatePct', 'interestType', 'minimumPaymentCents', 'dueDayOfMonth', 'counterparty', 'createdAt', 'updatedAt']) &&
                          isValidDebt(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(debtId) &&
                          isValidDebt(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'direction', 'totalAmountCents', 'remainingAmountCents', 'interestRatePct', 'minimumPaymentCents', 'dueDayOfMonth', 'counterparty', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'direction', 'totalAmountCents', 'remainingAmountCents', 'interestRatePct', 'interestType', 'minimumPaymentCents', 'dueDayOfMonth', 'counterparty', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(debtId);
       }
@@ -271,16 +307,36 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(recurringId) &&
                          incoming().keys().hasAll(['title', 'type', 'amountCents', 'categoryKey', 'accountId', 'frequency', 'nextDueMillis', 'active', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['title', 'type', 'amountCents', 'categoryKey', 'accountId', 'frequency', 'nextDueMillis', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'type', 'amountCents', 'categoryKey', 'accountId', 'frequency', 'nextDueMillis', 'active', 'unused', 'createdAt', 'updatedAt']) &&
                          isValidRecurringBill(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(recurringId) &&
                          isValidRecurringBill(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'amountCents', 'categoryKey', 'accountId', 'frequency', 'nextDueMillis', 'active', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'amountCents', 'categoryKey', 'accountId', 'frequency', 'nextDueMillis', 'active', 'unused', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(recurringId);
+      }
+
+      // --- Custom Categories ---
+      match /categories/{categoryId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(categoryId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(categoryId) &&
+                         incoming().keys().hasAll(['name', 'type', 'colorHex', 'iconKey', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'type', 'colorHex', 'iconKey', 'subcategories', 'createdAt', 'updatedAt']) &&
+                         isValidCustomCategory(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(categoryId) &&
+                         isValidCustomCategory(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'colorHex', 'iconKey', 'subcategories', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(categoryId);
       }
     }
   }

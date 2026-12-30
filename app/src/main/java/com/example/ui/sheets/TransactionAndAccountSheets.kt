@@ -1,6 +1,5 @@
 package com.example.ui.sheets
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -40,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -62,13 +64,16 @@ import com.example.R
 import com.example.data.Account
 import com.example.data.AccountType
 import com.example.data.CategoryCatalog
+import com.example.data.CustomCategory
 import com.example.data.FormatUtils
+import com.example.data.SavingsGoal
 import com.example.data.TransactionRecord
 import com.example.data.TransactionType
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.SegmentedTabRow
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -76,7 +81,10 @@ fun TransactionEditorSheet(
     existing: TransactionRecord?,
     initialType: TransactionType,
     accounts: List<Account>,
+    customCategories: List<CustomCategory>,
+    existingTags: List<String>,
     currencySymbol: String,
+    isBusy: Boolean = false,
     onSave: (
         type: TransactionType,
         amountCents: Long,
@@ -84,22 +92,40 @@ fun TransactionEditorSheet(
         accountId: String,
         toAccountId: String?,
         note: String,
-        dateMillis: Long
+        dateMillis: Long,
+        feeCents: Long?,
+        subcategory: String?,
+        tags: List<String>,
+        clientRequestId: String?
     ) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clientRequestId = remember(existing?.id) {
+        existing?.clientRequestId ?: UUID.randomUUID().toString()
+    }
+    var submitLocked by remember { mutableStateOf(false) }
+
     var type by remember { mutableStateOf(existing?.transactionType ?: initialType) }
     var amountText by remember {
         mutableStateOf(existing?.let { FormatUtils.centsToInputString(it.amountCents) } ?: "")
     }
-    val typeCategories = CategoryCatalog.forType(type)
+    var feeText by remember {
+        mutableStateOf(existing?.feeCents?.takeIf { it > 0L }?.let { FormatUtils.centsToInputString(it) } ?: "")
+    }
+    val typeCategories = remember(type, customCategories) { CategoryCatalog.forType(type, customCategories) }
     var categoryKey by remember(type) {
         mutableStateOf(
             if (existing != null && type == existing.transactionType) existing.categoryKey
             else typeCategories.first().key
         )
+    }
+    val selectedCategory = remember(categoryKey, typeCategories) {
+        typeCategories.firstOrNull { it.key == categoryKey }
+    }
+    var subcategory by remember(categoryKey) {
+        mutableStateOf(if (existing?.categoryKey == categoryKey) existing.subcategory.orEmpty() else "")
     }
     var accountId by remember {
         mutableStateOf(existing?.accountId?.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id.orEmpty())
@@ -111,6 +137,7 @@ fun TransactionEditorSheet(
         )
     }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
+    var tagsText by remember { mutableStateOf(existing?.tags?.joinToString(", ").orEmpty()) }
     var dateMillis by remember { mutableLongStateOf(existing?.dateMillis ?: System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -129,8 +156,8 @@ fun TransactionEditorSheet(
 
     if (confirmDelete && onDelete != null) {
         DeleteConfirmDialog(
-            title = "Eliminar movimiento",
-            message = "Se eliminará este movimiento y se ajustará el saldo de la cuenta asociada.",
+            title = "Mover a la papelera",
+            message = "Este movimiento se enviará a la papelera durante 30 días y se ajustará el saldo de la cuenta.",
             onConfirm = {
                 confirmDelete = false
                 onDelete()
@@ -175,7 +202,7 @@ fun TransactionEditorSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Primero crea al menos una cuenta en la pestaña Cuentas para registrar movimientos.",
+                        text = "Primero crea al menos una cuenta activa en la pestaña Cuentas para registrar movimientos.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(14.dp)
@@ -244,7 +271,7 @@ fun TransactionEditorSheet(
                     val targets = accounts.filter { it.id != accountId }
                     if (targets.isEmpty()) {
                         Text(
-                            text = "Necesitas al menos dos cuentas para hacer una transferencia.",
+                            text = "Necesitas al menos dos cuentas activas para hacer una transferencia.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -263,8 +290,16 @@ fun TransactionEditorSheet(
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = feeText,
+                    onValueChange = { feeText = it; errorMsg = null },
+                    label = { Text("Comisión de transferencia ($currencySymbol, opcional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("tx_fee_input")
+                )
             } else {
-                // Category picker
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Categoría", style = MaterialTheme.typography.labelLarge)
                     FlowRow(
@@ -289,6 +324,22 @@ fun TransactionEditorSheet(
                         }
                     }
                 }
+
+                val subOptions = selectedCategory?.subcategories.orEmpty()
+                if (subOptions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Subcategoría (opcional)", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            subOptions.forEach { sub ->
+                                FilterChip(
+                                    selected = subcategory == sub,
+                                    onClick = { subcategory = if (subcategory == sub) "" else sub },
+                                    label = { Text(sub) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -301,6 +352,37 @@ fun TransactionEditorSheet(
                     .fillMaxWidth()
                     .testTag("tx_note_input")
             )
+
+            OutlinedTextField(
+                value = tagsText,
+                onValueChange = { tagsText = it },
+                label = { Text("Etiquetas (separadas por coma, máx. 10)") },
+                placeholder = { Text("Ej. trabajo, vacaciones, urgente") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("tx_tags_input")
+            )
+
+            if (existingTags.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    existingTags.take(8).forEach { tag ->
+                        val activeList = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        val selected = activeList.any { it.equals(tag, ignoreCase = true) }
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                val next = if (selected) {
+                                    activeList.filterNot { it.equals(tag, ignoreCase = true) }
+                                } else {
+                                    (activeList + tag).distinct().take(10)
+                                }
+                                tagsText = next.joinToString(", ")
+                            },
+                            label = { Text("#$tag") }
+                        )
+                    }
+                }
+            }
 
             OutlinedButton(
                 onClick = { showDatePicker = true },
@@ -321,22 +403,38 @@ fun TransactionEditorSheet(
             }
 
             Button(
+                enabled = !isBusy && !submitLocked,
                 onClick = {
                     val cents = FormatUtils.parseAmountToCents(amountText)
+                    val feeCents = if (type == TransactionType.TRANSFER && feeText.isNotBlank()) {
+                        FormatUtils.parseAmountToCents(feeText)?.coerceAtLeast(0L)
+                    } else null
+                    val parsedTags = tagsText.split(",")
+                        .map { it.trim().removePrefix("#") }
+                        .filter { it.isNotEmpty() }
+                        .distinctBy { it.lowercase() }
+                        .take(10)
                     when {
                         cents == null || cents <= 0L -> errorMsg = "Ingresa un monto válido mayor que cero."
                         accountId.isBlank() -> errorMsg = "Selecciona una cuenta."
                         type == TransactionType.TRANSFER && (toAccountId.isBlank() || toAccountId == accountId) ->
                             errorMsg = "Selecciona una cuenta destino diferente."
-                        else -> onSave(
-                            type,
-                            cents,
-                            categoryKey,
-                            accountId,
-                            if (type == TransactionType.TRANSFER) toAccountId else null,
-                            note.trim(),
-                            dateMillis
-                        )
+                        else -> {
+                            submitLocked = true
+                            onSave(
+                                type,
+                                cents,
+                                if (type == TransactionType.TRANSFER) "TRANSFER" else categoryKey,
+                                accountId,
+                                if (type == TransactionType.TRANSFER) toAccountId else null,
+                                note.trim(),
+                                dateMillis,
+                                feeCents,
+                                subcategory.trim().takeIf { it.isNotEmpty() },
+                                parsedTags,
+                                if (existing == null) clientRequestId else existing.clientRequestId
+                            )
+                        }
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -355,6 +453,8 @@ fun TransactionEditorSheet(
 @Composable
 fun AccountEditorSheet(
     existing: Account?,
+    hasTransactions: Boolean,
+    goals: List<SavingsGoal>,
     currencySymbol: String,
     onSave: (
         name: String,
@@ -363,8 +463,14 @@ fun AccountEditorSheet(
         creditLimitCents: Long?,
         colorHex: String,
         iconKey: String,
-        includedInNetWorth: Boolean
+        includedInNetWorth: Boolean,
+        referenceNumber: String?,
+        statementDay: Long?,
+        paymentDueDay: Long?,
+        investmentKind: String?,
+        linkedGoalId: String?
     ) -> Unit,
+    onToggleArchive: ((Boolean) -> Unit)?,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
@@ -382,6 +488,11 @@ fun AccountEditorSheet(
     var creditLimitText by remember {
         mutableStateOf(existing?.creditLimitCents?.let { FormatUtils.centsToInputString(it) } ?: "")
     }
+    var referenceNumber by remember { mutableStateOf(existing?.referenceNumber.orEmpty()) }
+    var statementDayText by remember { mutableStateOf(existing?.statementDay?.toString().orEmpty()) }
+    var paymentDueDayText by remember { mutableStateOf(existing?.paymentDueDay?.toString().orEmpty()) }
+    var investmentKind by remember { mutableStateOf(existing?.investmentKind ?: CategoryCatalog.investmentKinds.first()) }
+    var linkedGoalId by remember { mutableStateOf(existing?.linkedGoalId) }
     var colorHex by remember { mutableStateOf(existing?.colorHex ?: type.defaultColorHex) }
     var includedInNetWorth by remember { mutableStateOf(existing?.includedInNetWorth ?: true) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -390,7 +501,7 @@ fun AccountEditorSheet(
     if (confirmDelete && onDelete != null) {
         DeleteConfirmDialog(
             title = "Eliminar cuenta",
-            message = "Esta acción eliminará la cuenta. Los movimientos históricos permanecerán registrados.",
+            message = "Esta cuenta no tiene movimientos asociados y se eliminará de forma permanente.",
             onConfirm = {
                 confirmDelete = false
                 onDelete()
@@ -417,14 +528,45 @@ fun AccountEditorSheet(
                     text = if (existing == null) "Nueva cuenta" else "Editar cuenta",
                     style = MaterialTheme.typography.headlineSmall
                 )
-                if (existing != null && onDelete != null) {
-                    IconButton(onClick = { confirmDelete = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.action_delete),
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                if (existing != null) {
+                    Row {
+                        if (onToggleArchive != null) {
+                            IconButton(
+                                onClick = { onToggleArchive(!existing.archived) },
+                                modifier = Modifier.testTag("account_archive_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (existing.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                    contentDescription = if (existing.archived) "Restaurar cuenta" else "Archivar cuenta",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (onDelete != null && !hasTransactions) {
+                            IconButton(onClick = { confirmDelete = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            if (existing != null && hasTransactions) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Esta cuenta tiene movimientos asociados. Para conservar tu historial solo puedes archivarla y restaurarla cuando quieras.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
 
@@ -469,6 +611,18 @@ fun AccountEditorSheet(
                 modifier = Modifier.fillMaxWidth().testTag("account_balance_input")
             )
 
+            if (type == AccountType.CHECKING) {
+                OutlinedTextField(
+                    value = referenceNumber,
+                    onValueChange = { if (it.length <= 32) referenceNumber = it },
+                    label = { Text("Referencia o últimos dígitos (opcional)") },
+                    placeholder = { Text("Ej. •••• 4821") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             if (type == AccountType.CREDIT_CARD) {
                 OutlinedTextField(
                     value = creditLimitText,
@@ -479,6 +633,61 @@ fun AccountEditorSheet(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = statementDayText,
+                        onValueChange = { if (it.length <= 2) statementDayText = it.filter(Char::isDigit) },
+                        label = { Text("Día corte (1-31)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = paymentDueDayText,
+                        onValueChange = { if (it.length <= 2) paymentDueDayText = it.filter(Char::isDigit) },
+                        label = { Text("Día pago (1-31)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (type == AccountType.INVESTMENT) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Tipo de inversión", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CategoryCatalog.investmentKinds.forEach { kind ->
+                            FilterChip(
+                                selected = investmentKind == kind,
+                                onClick = { investmentKind = kind },
+                                label = { Text(kind) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (type == AccountType.SAVINGS && goals.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Meta de ahorro vinculada (opcional)", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = linkedGoalId == null,
+                            onClick = { linkedGoalId = null },
+                            label = { Text("Ninguna") }
+                        )
+                        goals.forEach { g ->
+                            FilterChip(
+                                selected = linkedGoalId == g.id,
+                                onClick = { linkedGoalId = g.id },
+                                label = { Text(g.name) }
+                            )
+                        }
+                    }
+                }
             }
 
             ColorPalettePicker(
@@ -511,6 +720,8 @@ fun AccountEditorSheet(
                     val limitCents = if (type == AccountType.CREDIT_CARD && creditLimitText.isNotBlank()) {
                         FormatUtils.parseAmountToCents(creditLimitText)
                     } else null
+                    val statementDay = statementDayText.toLongOrNull()?.coerceIn(1L, 31L)
+                    val paymentDueDay = paymentDueDayText.toLongOrNull()?.coerceIn(1L, 31L)
                     when {
                         name.trim().isEmpty() -> errorMsg = "Ingresa un nombre para la cuenta."
                         balanceCents == null -> errorMsg = "Ingresa un saldo numérico válido."
@@ -521,7 +732,12 @@ fun AccountEditorSheet(
                             limitCents,
                             colorHex,
                             type.defaultIconKey,
-                            includedInNetWorth
+                            includedInNetWorth,
+                            if (type == AccountType.CHECKING) referenceNumber.trim().takeIf { it.isNotEmpty() } else null,
+                            if (type == AccountType.CREDIT_CARD) statementDay else null,
+                            if (type == AccountType.CREDIT_CARD) paymentDueDay else null,
+                            if (type == AccountType.INVESTMENT) investmentKind else null,
+                            if (type == AccountType.SAVINGS) linkedGoalId else null
                         )
                     }
                 },
@@ -534,6 +750,7 @@ fun AccountEditorSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColorPalettePicker(
     selectedHex: String,
@@ -541,12 +758,13 @@ fun ColorPalettePicker(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Color", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CategoryCatalog.accentColorsHex.forEach { hex ->
                 val color = FormatUtils.parseHexColor(hex)
                 val selected = hex.equals(selectedHex, ignoreCase = true)
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(color)
@@ -585,7 +803,6 @@ fun DatePickerModal(
         confirmButton = {
             TextButton(onClick = {
                 val utcMillis = state.selectedDateMillis ?: initialMillis
-                // Normalize UTC midnight from DatePicker to local midday to prevent day shift
                 val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
                 val localCal = Calendar.getInstance().apply {
                     set(

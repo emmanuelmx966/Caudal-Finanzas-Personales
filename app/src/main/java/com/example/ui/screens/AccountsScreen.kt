@@ -15,14 +15,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +41,8 @@ import com.example.data.AccountType
 import com.example.data.CategoryCatalog
 import com.example.data.Debt
 import com.example.data.DebtDirection
+import com.example.data.DebtPayoffStrategy
+import com.example.data.FinanceCalculations
 import com.example.data.FormatUtils
 import com.example.data.SavingsGoal
 import com.example.ui.FinanceDashboardData
@@ -55,6 +61,7 @@ fun AccountsScreen(
     data: FinanceDashboardData,
     onAddAccount: () -> Unit,
     onEditAccount: (Account) -> Unit,
+    onRestoreAccount: (Account) -> Unit,
     onCreateBasicAccounts: () -> Unit,
     onAddGoal: () -> Unit,
     onEditGoal: (SavingsGoal) -> Unit,
@@ -65,6 +72,7 @@ fun AccountsScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var debtStrategy by remember { mutableStateOf(DebtPayoffStrategy.AVALANCHE) }
     val semantics = CaudalThemeExtras.colors
 
     LazyColumn(
@@ -90,7 +98,6 @@ fun AccountsScreen(
 
         when (selectedTab) {
             0 -> {
-                // Accounts Summary
                 item {
                     EditorialCard {
                         Row(
@@ -120,17 +127,17 @@ fun AccountsScreen(
                 }
                 item {
                     SectionHeader(
-                        title = "Mis cuentas (${data.accounts.size})",
+                        title = "Cuentas activas (${data.activeAccounts.size})",
                         actionLabel = "+ Nueva",
                         onActionClick = onAddAccount
                     )
                 }
-                if (data.accounts.isEmpty()) {
+                if (data.activeAccounts.isEmpty()) {
                     item {
                         EditorialCard {
                             EmptyStatePanel(
-                                title = "Sin cuentas registradas",
-                                message = "Crea tus cuentas bancarias, efectivo, ahorros o tarjetas de crédito.",
+                                title = "Sin cuentas activas",
+                                message = "Crea tus cuentas bancarias, efectivo, ahorros, inversiones o tarjetas de crédito.",
                                 actionLabel = stringResource(R.string.action_create_basic_accounts),
                                 onAction = onCreateBasicAccounts,
                                 secondaryActionLabel = "Crear cuenta personalizada",
@@ -139,13 +146,54 @@ fun AccountsScreen(
                         }
                     }
                 } else {
-                    items(data.accounts, key = { it.id }) { account ->
+                    items(data.activeAccounts, key = { it.id }) { account ->
+                        val linkedGoalName = account.linkedGoalId?.let { gid ->
+                            data.goals.firstOrNull { it.id == gid }?.name
+                        }
                         AccountDetailCard(
                             account = account,
+                            linkedGoalName = linkedGoalName,
                             currencySymbol = data.currencySymbol,
                             hideBalances = data.hideBalances,
                             onClick = { onEditAccount(account) }
                         )
+                    }
+                }
+
+                if (data.archivedAccounts.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(4.dp))
+                        SectionHeader(title = "Cuentas archivadas (${data.archivedAccounts.size})")
+                    }
+                    items(data.archivedAccounts, key = { "arch_${it.id}" }) { account ->
+                        EditorialCard(onClick = { onEditAccount(account) }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CategoryBadge(
+                                    icon = CategoryCatalog.accountIcon(account.iconKey),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 40.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(account.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${account.accountType.label} · ${FormatUtils.formatMoney(account.balanceCents, data.currencySymbol, data.hideBalances)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = { onRestoreAccount(account) }) {
+                                    Icon(Icons.Rounded.Unarchive, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Restaurar")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -195,9 +243,11 @@ fun AccountsScreen(
                         }
                     }
                 } else {
-                    items(data.goals, key = { it.id }) { goal ->
+                    items(data.goals.sortedBy { it.priority }, key = { it.id }) { goal ->
+                        val linkedAccName = goal.accountId?.let { aid -> data.accountById(aid)?.name }
                         SavingsGoalCard(
                             goal = goal,
+                            linkedAccountName = linkedAccName,
                             currencySymbol = data.currencySymbol,
                             hideBalances = data.hideBalances,
                             onContribute = { onContributeGoal(goal) },
@@ -211,28 +261,42 @@ fun AccountsScreen(
                 if (data.debts.isNotEmpty()) {
                     item {
                         EditorialCard {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text("Por pagar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        text = FormatUtils.formatMoney(data.totalOwedByMeCents, data.currencySymbol, data.hideBalances),
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = semantics.expense
-                                    )
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text("Por pagar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = FormatUtils.formatMoney(data.totalOwedByMeCents, data.currencySymbol, data.hideBalances),
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = semantics.expense
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("Por cobrar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = FormatUtils.formatMoney(data.totalOwedToMeCents, data.currencySymbol, data.hideBalances),
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = semantics.income
+                                        )
+                                    }
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Por cobrar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        text = FormatUtils.formatMoney(data.totalOwedToMeCents, data.currencySymbol, data.hideBalances),
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = semantics.income
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DebtPayoffStrategy.entries.forEach { strat ->
+                                        FilterChip(
+                                            selected = debtStrategy == strat,
+                                            onClick = { debtStrategy = strat },
+                                            label = { Text(strat.label) }
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = "Orden: ${debtStrategy.hint}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -256,7 +320,8 @@ fun AccountsScreen(
                         }
                     }
                 } else {
-                    items(data.debts, key = { it.id }) { debt ->
+                    val orderedDebts = FinanceCalculations.sortDebtsByStrategy(data.debts, debtStrategy)
+                    items(orderedDebts, key = { it.id }) { debt ->
                         DebtCard(
                             debt = debt,
                             currencySymbol = data.currencySymbol,
@@ -274,6 +339,7 @@ fun AccountsScreen(
 @Composable
 private fun AccountDetailCard(
     account: Account,
+    linkedGoalName: String?,
     currencySymbol: String,
     hideBalances: Boolean,
     onClick: () -> Unit
@@ -301,19 +367,26 @@ private fun AccountDetailCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = account.accountType.label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    val subtitle = buildString {
+                        append(account.accountType.label)
+                        if (!account.referenceNumber.isNullOrBlank()) append(" · ${account.referenceNumber}")
+                        if (!account.investmentKind.isNullOrBlank()) append(" · ${account.investmentKind}")
+                        if (!linkedGoalName.isNullOrBlank()) append(" · Meta: $linkedGoalName")
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!account.includedInNetWorth) {
+                        Spacer(Modifier.height(4.dp))
+                        StatusPill(
+                            text = "Excluida del patrimonio",
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!account.includedInNetWorth) {
-                            StatusPill(
-                                text = "Excluida",
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
                 Text(
@@ -324,31 +397,45 @@ private fun AccountDetailCard(
                 )
             }
 
-            // Credit Card utilization meter
-            val limit = account.creditLimitCents
-            if (account.accountType == AccountType.CREDIT_CARD && limit != null && limit > 0L) {
-                val used = if (account.balanceCents < 0L) abs(account.balanceCents) else 0L
-                val ratio = used.toFloat() / limit.toFloat()
-                val meterColor = when {
-                    ratio >= 0.8f -> semantics.expense
-                    ratio >= 0.5f -> semantics.warning
-                    else -> semantics.income
+            if (account.accountType == AccountType.CREDIT_CARD) {
+                val limit = account.creditLimitCents
+                if (limit != null && limit > 0L) {
+                    val used = if (account.balanceCents < 0L) abs(account.balanceCents) else 0L
+                    val available = (limit - used).coerceAtLeast(0L)
+                    val ratio = used.toFloat() / limit.toFloat()
+                    val meterColor = when {
+                        ratio >= 0.8f -> semantics.expense
+                        ratio >= 0.5f -> semantics.warning
+                        else -> semantics.income
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    AnimatedLinearMeter(progress = ratio, fillColor = meterColor, height = 7)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Disponible: ${FormatUtils.formatMoney(available, currencySymbol, hideBalances)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = meterColor
+                        )
+                        Text(
+                            text = "Límite: ${FormatUtils.formatMoney(limit, currencySymbol, hideBalances)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                Spacer(Modifier.height(12.dp))
-                AnimatedLinearMeter(progress = ratio, fillColor = meterColor, height = 7)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                if (account.statementDay != null || account.paymentDueDay != null) {
+                    Spacer(Modifier.height(4.dp))
+                    val dates = listOfNotNull(
+                        account.statementDay?.let { "Corte día $it" },
+                        account.paymentDueDay?.let { "Pago día $it" }
+                    ).joinToString(" · ")
                     Text(
-                        text = "Uso: ${(ratio * 100).toInt()}%",
+                        text = dates,
                         style = MaterialTheme.typography.labelSmall,
-                        color = meterColor
-                    )
-                    Text(
-                        text = "Límite: ${FormatUtils.formatMoney(limit, currencySymbol, hideBalances)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -360,6 +447,7 @@ private fun AccountDetailCard(
 @Composable
 private fun SavingsGoalCard(
     goal: SavingsGoal,
+    linkedAccountName: String?,
     currencySymbol: String,
     hideBalances: Boolean,
     onContribute: () -> Unit,
@@ -372,6 +460,11 @@ private fun SavingsGoalCard(
     } else 0f
     val pct = (progress * 100).toInt()
     val completed = goal.currentAmountCents >= goal.targetAmountCents
+    val priorityLabel = when (goal.priority) {
+        1L -> "Alta"
+        5L -> "Baja"
+        else -> "Media"
+    }
 
     EditorialCard(onClick = onEdit) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -393,10 +486,17 @@ private fun SavingsGoalCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val meta = buildString {
+                        append("Prioridad $priorityLabel")
+                        goal.targetDateMillis?.let { append(" · ${FormatUtils.formatShortDate(it)}") }
+                        if (!linkedAccountName.isNullOrBlank()) append(" · $linkedAccountName")
+                    }
                     Text(
-                        text = goal.targetDateMillis?.let { "Meta: ${FormatUtils.formatShortDate(it)}" } ?: "Sin fecha límite",
+                        text = meta,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 StatusPill(
@@ -463,6 +563,13 @@ private fun DebtCard(
     val progress = if (debt.totalAmountCents > 0L) paidCents.toFloat() / debt.totalAmountCents.toFloat() else 0f
     val settled = debt.remainingAmountCents <= 0L
     val accent = if (isOwedByMe) semantics.expense else semantics.income
+    val estMonths = if (!settled && debt.minimumPaymentCents > 0L) {
+        FinanceCalculations.estimatePayoffMonths(
+            debt.remainingAmountCents,
+            debt.minimumPaymentCents,
+            debt.interestRatePct
+        )
+    } else null
 
     EditorialCard(onClick = onEdit) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -481,7 +588,9 @@ private fun DebtCard(
                     val meta = buildString {
                         if (debt.counterparty.isNotBlank()) append("${debt.counterparty} · ")
                         append("Vence día ${debt.dueDayOfMonth}")
-                        if (debt.interestRatePct > 0.0) append(" · ${debt.interestRatePct}% anual")
+                        if (debt.interestRatePct > 0.0) {
+                            append(" · ${debt.interestRatePct}% ${debt.interestTypeEnum.label.lowercase()}")
+                        }
                     }
                     Text(
                         text = meta,
@@ -511,11 +620,20 @@ private fun DebtCard(
                         color = accent
                     )
                 }
-                Text(
-                    text = "${(progress * 100).toInt()}% pagado",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${(progress * 100).toInt()}% pagado",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (estMonths != null) {
+                        Text(
+                            text = "≈ $estMonths meses restantes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             AnimatedLinearMeter(progress = progress, fillColor = if (settled) semantics.income else accent, height = 8)

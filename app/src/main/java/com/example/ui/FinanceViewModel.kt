@@ -8,10 +8,17 @@ import com.example.data.AccountType
 import com.example.data.Budget
 import com.example.data.CategoryCatalog
 import com.example.data.CurrencyOption
+import com.example.data.CustomCategory
+import com.example.data.DateFormatPref
 import com.example.data.Debt
 import com.example.data.DebtDirection
+import com.example.data.DebtPayoffStrategy
+import com.example.data.FinanceCalculations
 import com.example.data.FinanceRepository
+import com.example.data.FirstDayPref
 import com.example.data.FormatUtils
+import com.example.data.InterestType
+import com.example.data.ParsedCsvRow
 import com.example.data.RecurrenceFrequency
 import com.example.data.RecurringBill
 import com.example.data.SavingsGoal
@@ -32,6 +39,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Calendar
+import kotlin.math.abs
 
 data class CategoryBreakdownItem(
     val categoryKey: String,
@@ -45,8 +54,21 @@ data class MonthlySeriesPoint(
     val monthKey: String,
     val label: String,
     val incomeCents: Long,
-    val expenseCents: Long
+    val expenseCents: Long,
+    val cumulativeSavingsCents: Long
 )
+
+data class TagBreakdownItem(
+    val tag: String,
+    val totalCents: Long,
+    val count: Int
+)
+
+sealed interface FeedbackEvent {
+    data class Message(val text: String, val haptic: Boolean = false) : FeedbackEvent
+    data class UndoDelete(val text: String, val tx: TransactionRecord) : FeedbackEvent
+    data class GoalCompleted(val goalName: String) : FeedbackEvent
+}
 
 data class FinanceDashboardData(
     val profile: UserProfile,
@@ -56,24 +78,36 @@ data class FinanceDashboardData(
     val goals: List<SavingsGoal>,
     val debts: List<Debt>,
     val recurringBills: List<RecurringBill>,
+    val customCategories: List<CustomCategory>,
     val selectedMonthKey: String
 ) {
     val currencySymbol: String get() = profile.currencySymbol.ifBlank { "$" }
     val hideBalances: Boolean get() = profile.hideBalances
     val themeMode: ThemeMode get() = ThemeMode.fromRaw(profile.themeMode)
+    val dateFormatPref: DateFormatPref get() = DateFormatPref.fromRaw(profile.dateFormat)
+    val firstDayPref: FirstDayPref get() = FirstDayPref.fromRaw(profile.firstDayOfWeek)
+
+    val activeAccounts: List<Account> get() = accounts.filter { !it.archived }
+    val archivedAccounts: List<Account> get() = accounts.filter { it.archived }
+    val activeTransactions: List<TransactionRecord> get() = transactions.filter { !it.deleted }
+    val trashTransactions: List<TransactionRecord>
+        get() {
+            val cutoff = System.currentTimeMillis() - (30L * 24L * 60L * 60L * 1000L)
+            return transactions.filter { it.deleted && (it.deletedAtMillis ?: Long.MAX_VALUE) >= cutoff }
+        }
 
     val monthTransactions: List<TransactionRecord>
-        get() = transactions.filter { FormatUtils.monthKeyFromMillis(it.dateMillis) == selectedMonthKey }
+        get() = activeTransactions.filter { FormatUtils.monthKeyFromMillis(it.dateMillis) == selectedMonthKey }
 
-    val totalAssetsCents: Long
-        get() = accounts.filter { it.includedInNetWorth && it.balanceCents > 0L }.sumOf { it.balanceCents } +
-            debts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.sumOf { it.remainingAmountCents }
+    val previousMonthKey: String get() = FormatUtils.shiftMonthKey(selectedMonthKey, -1)
 
-    val totalLiabilitiesCents: Long
-        get() = accounts.filter { it.includedInNetWorth && it.balanceCents < 0L }.sumOf { -it.balanceCents } +
-            debts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.sumOf { it.remainingAmountCents }
+    val allAvailableTags: List<String>
+        get() = activeTransactions.flatMap { it.tags }.distinct().sorted()
 
-    val netWorthCents: Long get() = totalAssetsCents - totalLiabilitiesCents
+    private val netWorthTriple by lazy { FinanceCalculations.computeNetWorth(accounts, debts) }
+    val totalAssetsCents: Long get() = netWorthTriple.first
+    val totalLiabilitiesCents: Long get() = netWorthTriple.second
+    val netWorthCents: Long get() = netWorthTriple.third
 
     val monthIncomeCents: Long
         get() = monthTransactions.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents }
@@ -84,16 +118,28 @@ data class FinanceDashboardData(
     val monthNetCents: Long get() = monthIncomeCents - monthExpenseCents
 
     val monthSavingsRatePct: Int
-        get() = if (monthIncomeCents <= 0L) 0
-        else (((monthIncomeCents - monthExpenseCents).toDouble() / monthIncomeCents.toDouble()) * 100.0)
-            .toInt()
-            .coerceIn(-999, 100)
+        get() = FinanceCalculations.computeSavingsRatePct(monthIncomeCents, monthExpenseCents)
+
+    val avgDailyExpenseCents: Long
+        get() {
+            val cal = Calendar.getInstance()
+            val curKey = FormatUtils.currentMonthKey()
+            val daysElapsed = if (selectedMonthKey == curKey) cal.get(Calendar.DAY_OF_MONTH).coerceAtLeast(1) else 30
+            return monthExpenseCents / daysElapsed
+        }
 
     val monthBudgets: List<Budget>
         get() = budgets.filter { it.monthKey == selectedMonthKey }
 
+    fun effectiveBudgetLimitCents(budget: Budget): Long {
+        val prevKey = FormatUtils.shiftMonthKey(budget.monthKey, -1)
+        val prevBudget = budgets.firstOrNull { it.monthKey == prevKey && it.categoryKey == budget.categoryKey }
+        val prevSpent = spentForCategoryInMonth(budget.categoryKey, prevKey)
+        return FinanceCalculations.computeEffectiveBudgetLimit(budget, prevBudget, prevSpent)
+    }
+
     val totalBudgetLimitCents: Long
-        get() = monthBudgets.sumOf { it.monthlyLimitCents }
+        get() = monthBudgets.sumOf { effectiveBudgetLimitCents(it) }
 
     val totalBudgetSpentCents: Long
         get() = monthBudgets.sumOf { budget -> spentForCategoryInMonth(budget.categoryKey, selectedMonthKey) }
@@ -116,10 +162,28 @@ data class FinanceDashboardData(
     val activeRecurringUpcoming: List<RecurringBill>
         get() = recurringBills.filter { it.active }.sortedBy { it.nextDueMillis }
 
+    val monthlySubscriptionsEstimateCents: Long
+        get() = recurringBills
+            .filter { it.active && it.transactionType == TransactionType.EXPENSE }
+            .sumOf {
+                when (it.recurrenceFrequency) {
+                    RecurrenceFrequency.WEEKLY -> it.amountCents * 4L
+                    RecurrenceFrequency.BIWEEKLY -> it.amountCents * 2L
+                    RecurrenceFrequency.MONTHLY -> it.amountCents
+                    RecurrenceFrequency.YEARLY -> it.amountCents / 12L
+                }
+            }
+
     fun accountById(id: String): Account? = accounts.firstOrNull { it.id == id }
 
+    fun hasTransactionsForAccount(accountId: String): Boolean =
+        transactions.any { it.accountId == accountId || it.toAccountId == accountId }
+
+    fun categoryLabel(key: String): String =
+        CategoryCatalog.find(key, customCategories).label
+
     fun spentForCategoryInMonth(categoryKey: String, monthKey: String = selectedMonthKey): Long =
-        transactions
+        activeTransactions
             .filter {
                 it.transactionType == TransactionType.EXPENSE &&
                     it.categoryKey == categoryKey &&
@@ -127,8 +191,22 @@ data class FinanceDashboardData(
             }
             .sumOf { it.amountCents }
 
+    fun dailyExpensesForMonth(monthKey: String = selectedMonthKey): Map<Int, Long> {
+        val cal = Calendar.getInstance()
+        return activeTransactions
+            .filter {
+                it.transactionType == TransactionType.EXPENSE &&
+                    FormatUtils.monthKeyFromMillis(it.dateMillis) == monthKey
+            }
+            .groupBy {
+                cal.timeInMillis = it.dateMillis
+                cal.get(Calendar.DAY_OF_MONTH)
+            }
+            .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+    }
+
     fun breakdownForMonths(type: TransactionType, monthKeys: Set<String>?): List<CategoryBreakdownItem> {
-        val filtered = transactions.filter { tx ->
+        val filtered = activeTransactions.filter { tx ->
             tx.transactionType == type &&
                 (monthKeys == null || FormatUtils.monthKeyFromMillis(tx.dateMillis) in monthKeys)
         }
@@ -139,7 +217,7 @@ data class FinanceDashboardData(
                 val sum = list.sumOf { it.amountCents }
                 CategoryBreakdownItem(
                     categoryKey = key,
-                    label = CategoryCatalog.find(key).label,
+                    label = categoryLabel(key),
                     totalCents = sum,
                     count = list.size,
                     percentage = (sum.toFloat() / total.toFloat()) * 100f
@@ -148,18 +226,81 @@ data class FinanceDashboardData(
             .sortedByDescending { it.totalCents }
     }
 
+    fun tagBreakdownForMonths(monthKeys: Set<String>?): List<TagBreakdownItem> {
+        val map = mutableMapOf<String, Pair<Long, Int>>()
+        activeTransactions
+            .filter { it.transactionType == TransactionType.EXPENSE && (monthKeys == null || FormatUtils.monthKeyFromMillis(it.dateMillis) in monthKeys) }
+            .forEach { tx ->
+                tx.tags.forEach { tag ->
+                    val prev = map[tag] ?: (0L to 0)
+                    map[tag] = (prev.first + tx.amountCents) to (prev.second + 1)
+                }
+            }
+        return map.map { (tag, pair) -> TagBreakdownItem(tag, pair.first, pair.second) }
+            .sortedByDescending { it.totalCents }
+    }
+
     fun lastSixMonthsSeries(): List<MonthlySeriesPoint> {
-        val current = selectedMonthKey
+        var runningSavings = 0L
         return (5 downTo 0).map { offset ->
-            val mk = FormatUtils.shiftMonthKey(current, -offset)
-            val mTx = transactions.filter { FormatUtils.monthKeyFromMillis(it.dateMillis) == mk }
+            val mk = FormatUtils.shiftMonthKey(selectedMonthKey, -offset)
+            val mTx = activeTransactions.filter { FormatUtils.monthKeyFromMillis(it.dateMillis) == mk }
+            val inc = mTx.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents }
+            val exp = mTx.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents }
+            runningSavings += (inc - exp)
             MonthlySeriesPoint(
                 monthKey = mk,
                 label = FormatUtils.formatShortMonth(mk),
-                incomeCents = mTx.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents },
-                expenseCents = mTx.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents }
+                incomeCents = inc,
+                expenseCents = exp,
+                cumulativeSavingsCents = runningSavings
             )
         }
+    }
+
+    fun buildInsights(): List<String> {
+        val list = mutableListOf<String>()
+        val curTop = breakdownForMonths(TransactionType.EXPENSE, setOf(selectedMonthKey)).firstOrNull()
+        if (curTop != null) {
+            val prevSpent = spentForCategoryInMonth(curTop.categoryKey, previousMonthKey)
+            if (prevSpent > 0L) {
+                val pctDiff = (((curTop.totalCents - prevSpent).toDouble() / prevSpent.toDouble()) * 100.0).toInt()
+                if (abs(pctDiff) >= 5) {
+                    val word = if (pctDiff > 0) "más" else "menos"
+                    list.add("Has gastado un ${abs(pctDiff)}% $word en ${curTop.label} comparado con el mes anterior.")
+                }
+            } else {
+                list.add("Tu mayor gasto este mes es ${curTop.label} (${curTop.percentage.toInt()}% del total).")
+            }
+        }
+        val subs = monthlySubscriptionsEstimateCents
+        if (subs > 0L) {
+            list.add("Tus pagos recurrentes estimados suman ${FormatUtils.formatMoney(subs, currencySymbol)} al mes.")
+        }
+        val unusedCount = recurringBills.count { it.unused }
+        if (unusedCount > 0) {
+            list.add("Tienes $unusedCount suscripción(es) marcada(s) sin usar; considera cancelarlas.")
+        }
+        if (monthIncomeCents > 0L) {
+            val targetPct = profile.savingsGoalPct.toInt()
+            if (monthSavingsRatePct >= targetPct) {
+                list.add("¡Vas por buen camino! Tu tasa de ahorro ($monthSavingsRatePct%) cumple tu meta del $targetPct%.")
+            } else {
+                list.add("Tu tasa de ahorro actual es $monthSavingsRatePct% (meta configurada: $targetPct%).")
+            }
+        }
+        val soonCards = activeAccounts.filter { it.accountType == AccountType.CREDIT_CARD && it.paymentDueDay != null }
+        if (soonCards.isNotEmpty()) {
+            val today = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
+            soonCards.forEach { card ->
+                val due = card.paymentDueDay?.toInt() ?: return@forEach
+                val diff = due - today
+                if (diff in 0..3) {
+                    list.add("La tarjeta ${card.name} tiene pago próximo el día $due.")
+                }
+            }
+        }
+        return list
     }
 
     fun buildShareReportText(): String {
@@ -198,7 +339,7 @@ class FinanceViewModel(
     private val _selectedMonthKey = MutableStateFlow(FormatUtils.currentMonthKey())
     val selectedMonthKey: StateFlow<String> = _selectedMonthKey.asStateFlow()
 
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val _events = MutableSharedFlow<FeedbackEvent>(extraBufferCapacity = 12)
     val events = _events.asSharedFlow()
 
     private val _isBusy = MutableStateFlow(false)
@@ -210,19 +351,11 @@ class FinanceViewModel(
         }
     }
 
-    private val profileFlow = repository.observeProfile(currentUserId)
-    private val accountsFlow = repository.observeAccounts(currentUserId)
-    private val transactionsFlow = repository.observeTransactions(currentUserId)
-    private val budgetsFlow = repository.observeBudgets(currentUserId)
-    private val goalsFlow = repository.observeGoals(currentUserId)
-    private val debtsFlow = repository.observeDebts(currentUserId)
-    private val recurringFlow = repository.observeRecurring(currentUserId)
-
     private val coreDataFlow = combine(
-        profileFlow,
-        accountsFlow,
-        transactionsFlow,
-        budgetsFlow
+        repository.observeProfile(currentUserId),
+        repository.observeAccounts(currentUserId),
+        repository.observeTransactions(currentUserId),
+        repository.observeBudgets(currentUserId)
     ) { profile, accounts, txs, budgets ->
         CoreQuad(
             profile = profile ?: UserProfile(
@@ -237,12 +370,13 @@ class FinanceViewModel(
     }
 
     private val secondaryDataFlow = combine(
-        goalsFlow,
-        debtsFlow,
-        recurringFlow,
+        repository.observeGoals(currentUserId),
+        repository.observeDebts(currentUserId),
+        repository.observeRecurring(currentUserId),
+        repository.observeCustomCategories(currentUserId),
         _selectedMonthKey
-    ) { goals, debts, recurring, monthKey ->
-        SecondaryQuad(goals, debts, recurring, monthKey)
+    ) { goals, debts, recurring, categories, monthKey ->
+        SecondaryQuint(goals, debts, recurring, categories, monthKey)
     }
 
     val uiState: StateFlow<UiState<FinanceDashboardData>> =
@@ -256,6 +390,7 @@ class FinanceViewModel(
                     goals = sec.goals,
                     debts = sec.debts,
                     recurringBills = sec.recurring,
+                    customCategories = sec.categories,
                     selectedMonthKey = sec.monthKey
                 )
             ) as UiState<FinanceDashboardData>
@@ -283,15 +418,21 @@ class FinanceViewModel(
         _selectedMonthKey.value = FormatUtils.currentMonthKey()
     }
 
-    private fun runMutation(successMessage: String? = null, block: suspend () -> Result<Unit>) {
+    private fun runMutation(
+        successMessage: String? = null,
+        haptic: Boolean = false,
+        block: suspend () -> Result<Unit>
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 val result = block()
                 result.onSuccess {
-                    if (!successMessage.isNullOrBlank()) _events.emit(successMessage)
+                    if (!successMessage.isNullOrBlank()) {
+                        _events.emit(FeedbackEvent.Message(successMessage, haptic = haptic))
+                    }
                 }.onFailure { err ->
-                    _events.emit(err.localizedMessage ?: "Ocurrió un error al guardar los cambios.")
+                    _events.emit(FeedbackEvent.Message(err.localizedMessage ?: "Ocurrió un error al guardar."))
                 }
             } finally {
                 _isBusy.value = false
@@ -299,6 +440,7 @@ class FinanceViewModel(
         }
     }
 
+    // --- Profile ---
     fun toggleHideBalances(currentHidden: Boolean) = runMutation {
         repository.updateProfile(currentUserId, hideBalances = !currentHidden)
     }
@@ -311,11 +453,24 @@ class FinanceViewModel(
         repository.updateProfile(currentUserId, themeMode = mode)
     }
 
+    fun updateDateFormat(pref: DateFormatPref) = runMutation("Formato de fecha actualizado") {
+        repository.updateProfile(currentUserId, dateFormat = pref)
+    }
+
+    fun updateFirstDay(pref: FirstDayPref) = runMutation("Primer día actualizado") {
+        repository.updateProfile(currentUserId, firstDayOfWeek = pref)
+    }
+
+    fun updateSavingsGoalPct(pct: Long) = runMutation("Meta de ahorro mensual: $pct%") {
+        repository.updateProfile(currentUserId, savingsGoalPct = pct)
+    }
+
     fun updateDisplayName(name: String) = runMutation("Nombre actualizado") {
         repository.updateProfile(currentUserId, displayName = name)
     }
 
-    fun createBasicAccounts() = runMutation("Cuentas básicas creadas") {
+    // --- Accounts ---
+    fun createBasicAccounts() = runMutation("Cuentas básicas creadas", haptic = true) {
         repository.createBasicAccounts(currentUserId)
     }
 
@@ -327,25 +482,29 @@ class FinanceViewModel(
         creditLimitCents: Long?,
         colorHex: String,
         iconKey: String,
-        includedInNetWorth: Boolean
-    ) = runMutation(if (accountId == null) "Cuenta creada" else "Cuenta actualizada") {
+        includedInNetWorth: Boolean,
+        referenceNumber: String?,
+        statementDay: Long?,
+        paymentDueDay: Long?,
+        investmentKind: String?,
+        linkedGoalId: String?
+    ) = runMutation(if (accountId == null) "Cuenta creada" else "Cuenta actualizada", haptic = true) {
         repository.saveAccount(
-            currentUserId,
-            accountId,
-            name,
-            type,
-            balanceCents,
-            creditLimitCents,
-            colorHex,
-            iconKey,
-            includedInNetWorth
+            currentUserId, accountId, name, type, balanceCents, creditLimitCents,
+            colorHex, iconKey, includedInNetWorth, referenceNumber, statementDay, paymentDueDay, investmentKind, linkedGoalId
         )
     }
+
+    fun setAccountArchived(accountId: String, archived: Boolean) =
+        runMutation(if (archived) "Cuenta archivada" else "Cuenta restaurada") {
+            repository.setAccountArchived(currentUserId, accountId, archived)
+        }
 
     fun deleteAccount(accountId: String) = runMutation("Cuenta eliminada") {
         repository.deleteAccount(currentUserId, accountId)
     }
 
+    // --- Transactions ---
     fun saveTransaction(
         existing: TransactionRecord?,
         type: TransactionType,
@@ -354,39 +513,64 @@ class FinanceViewModel(
         accountId: String,
         toAccountId: String?,
         note: String,
-        dateMillis: Long
-    ) = runMutation(if (existing == null) "Movimiento registrado" else "Movimiento actualizado") {
+        dateMillis: Long,
+        feeCents: Long?,
+        subcategory: String?,
+        tags: List<String>,
+        clientRequestId: String?
+    ) = runMutation(if (existing == null) "Movimiento registrado" else "Movimiento actualizado", haptic = true) {
         repository.saveTransaction(
-            currentUserId,
-            existing,
-            type,
-            amountCents,
-            categoryKey,
-            accountId,
-            toAccountId,
-            note,
-            dateMillis
+            currentUserId, existing, type, amountCents, categoryKey, accountId, toAccountId,
+            note, dateMillis, feeCents, subcategory, tags, clientRequestId = clientRequestId
         )
     }
 
-    fun deleteTransaction(tx: TransactionRecord) = runMutation("Movimiento eliminado") {
-        repository.deleteTransaction(currentUserId, tx)
+    fun softDeleteTransactionWithUndo(tx: TransactionRecord) {
+        viewModelScope.launch {
+            val result = repository.softDeleteTransaction(currentUserId, tx)
+            result.onSuccess {
+                _events.emit(FeedbackEvent.UndoDelete("Movimiento enviado a la papelera", tx))
+            }.onFailure { err ->
+                _events.emit(FeedbackEvent.Message(err.localizedMessage ?: "No se pudo eliminar."))
+            }
+        }
     }
 
+    fun restoreTransaction(tx: TransactionRecord) = runMutation("Movimiento restaurado", haptic = true) {
+        repository.restoreTransaction(currentUserId, tx)
+    }
+
+    fun permanentlyDeleteTransaction(tx: TransactionRecord) = runMutation("Eliminado definitivamente") {
+        repository.permanentlyDeleteTransaction(currentUserId, tx)
+    }
+
+    fun importCsvRows(accountId: String, rows: List<ParsedCsvRow>) =
+        runMutation("Se importaron ${rows.size} movimientos", haptic = true) {
+            repository.importTransactionsBatch(currentUserId, accountId, rows)
+        }
+
+    // --- Budgets ---
     fun saveBudget(
         budgetId: String?,
         categoryKey: String,
         monthlyLimitCents: Long,
         monthKey: String,
-        alertThresholdPct: Long
+        alertThresholdPct: Long,
+        rollover: Boolean
     ) = runMutation(if (budgetId == null) "Presupuesto creado" else "Presupuesto actualizado") {
-        repository.saveBudget(currentUserId, budgetId, categoryKey, monthlyLimitCents, monthKey, alertThresholdPct)
+        repository.saveBudget(currentUserId, budgetId, categoryKey, monthlyLimitCents, monthKey, alertThresholdPct, rollover)
     }
+
+    fun transferBetweenBudgets(from: Budget, to: Budget, amountCents: Long) =
+        runMutation("Fondos movidos entre sobres", haptic = true) {
+            repository.transferBetweenBudgets(currentUserId, from, to, amountCents)
+        }
 
     fun deleteBudget(budgetId: String) = runMutation("Presupuesto eliminado") {
         repository.deleteBudget(currentUserId, budgetId)
     }
 
+    // --- Savings Goals ---
     fun saveGoal(
         goalId: String?,
         name: String,
@@ -394,20 +578,43 @@ class FinanceViewModel(
         currentAmountCents: Long,
         targetDateMillis: Long?,
         colorHex: String,
-        iconKey: String
-    ) = runMutation(if (goalId == null) "Meta creada" else "Meta actualizada") {
-        repository.saveGoal(currentUserId, goalId, name, targetAmountCents, currentAmountCents, targetDateMillis, colorHex, iconKey)
+        iconKey: String,
+        accountId: String?,
+        priority: Long
+    ) = runMutation(if (goalId == null) "Meta creada" else "Meta actualizada", haptic = true) {
+        repository.saveGoal(
+            currentUserId, goalId, name, targetAmountCents, currentAmountCents,
+            targetDateMillis, colorHex, iconKey, accountId, priority
+        )
     }
 
-    fun contributeToGoal(goal: SavingsGoal, amountCents: Long, sourceAccountId: String?) =
-        runMutation("Aporte registrado en ${goal.name}") {
-            repository.contributeToGoal(currentUserId, goal, amountCents, sourceAccountId)
+    fun contributeToGoal(goal: SavingsGoal, amountCents: Long, sourceAccountId: String?) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.contributeToGoal(currentUserId, goal, amountCents, sourceAccountId)
+                res.onSuccess {
+                    val willComplete = goal.currentAmountCents < goal.targetAmountCents &&
+                        (goal.currentAmountCents + amountCents) >= goal.targetAmountCents
+                    if (willComplete) {
+                        _events.emit(FeedbackEvent.GoalCompleted(goal.name))
+                    } else {
+                        _events.emit(FeedbackEvent.Message("Aporte registrado en ${goal.name}", haptic = true))
+                    }
+                }.onFailure { err ->
+                    _events.emit(FeedbackEvent.Message(err.localizedMessage ?: "No se pudo registrar el aporte."))
+                }
+            } finally {
+                _isBusy.value = false
+            }
         }
+    }
 
     fun deleteGoal(goalId: String) = runMutation("Meta eliminada") {
         repository.deleteGoal(currentUserId, goalId)
     }
 
+    // --- Debts ---
     fun saveDebt(
         debtId: String?,
         name: String,
@@ -415,26 +622,19 @@ class FinanceViewModel(
         totalAmountCents: Long,
         remainingAmountCents: Long,
         interestRatePct: Double,
+        interestType: InterestType,
         minimumPaymentCents: Long,
         dueDayOfMonth: Long,
         counterparty: String
     ) = runMutation(if (debtId == null) "Registro guardado" else "Registro actualizado") {
         repository.saveDebt(
-            currentUserId,
-            debtId,
-            name,
-            direction,
-            totalAmountCents,
-            remainingAmountCents,
-            interestRatePct,
-            minimumPaymentCents,
-            dueDayOfMonth,
-            counterparty
+            currentUserId, debtId, name, direction, totalAmountCents, remainingAmountCents,
+            interestRatePct, interestType, minimumPaymentCents, dueDayOfMonth, counterparty
         )
     }
 
     fun recordDebtPayment(debt: Debt, amountCents: Long, accountId: String?) =
-        runMutation("Abono registrado en ${debt.name}") {
+        runMutation("Abono registrado en ${debt.name}", haptic = true) {
             repository.recordDebtPayment(currentUserId, debt, amountCents, accountId)
         }
 
@@ -442,6 +642,7 @@ class FinanceViewModel(
         repository.deleteDebt(currentUserId, debtId)
     }
 
+    // --- Recurring ---
     fun saveRecurring(
         recurringId: String?,
         title: String,
@@ -451,28 +652,45 @@ class FinanceViewModel(
         accountId: String,
         frequency: RecurrenceFrequency,
         nextDueMillis: Long,
-        active: Boolean
+        active: Boolean,
+        unused: Boolean = false
     ) = runMutation(if (recurringId == null) "Recurrente creado" else "Recurrente actualizado") {
-        repository.saveRecurring(
-            currentUserId,
-            recurringId,
-            title,
-            type,
-            amountCents,
-            categoryKey,
-            accountId,
-            frequency,
-            nextDueMillis,
-            active
-        )
+        repository.saveRecurring(currentUserId, recurringId, title, type, amountCents, categoryKey, accountId, frequency, nextDueMillis, active, unused)
     }
 
-    fun payRecurring(bill: RecurringBill) = runMutation("Pago registrado: ${bill.title}") {
+    fun toggleRecurringUnused(bill: RecurringBill) = runMutation(
+        if (!bill.unused) "Marcada como sin usar" else "Marcada en uso"
+    ) {
+        repository.toggleRecurringUnused(currentUserId, bill)
+    }
+
+    fun payRecurring(bill: RecurringBill) = runMutation("Pago registrado: ${bill.title}", haptic = true) {
         repository.payRecurring(currentUserId, bill)
     }
 
     fun deleteRecurring(recurringId: String) = runMutation("Recurrente eliminado") {
         repository.deleteRecurring(currentUserId, recurringId)
+    }
+
+    // --- Custom Categories ---
+    fun saveCustomCategory(
+        categoryId: String?,
+        name: String,
+        type: TransactionType,
+        colorHex: String,
+        iconKey: String,
+        subcategories: List<String>
+    ) = runMutation(if (categoryId == null) "Categoría creada" else "Categoría actualizada") {
+        repository.saveCustomCategory(currentUserId, categoryId, name, type, colorHex, iconKey, subcategories)
+    }
+
+    fun deleteCustomCategory(categoryId: String) = runMutation("Categoría eliminada") {
+        repository.deleteCustomCategory(currentUserId, categoryId)
+    }
+
+    // --- Data Privacy ---
+    fun deleteAllUserData() = runMutation("Todos los datos han sido eliminados") {
+        repository.deleteAllUserData(currentUserId)
     }
 
     private data class CoreQuad(
@@ -482,10 +700,11 @@ class FinanceViewModel(
         val budgets: List<Budget>
     )
 
-    private data class SecondaryQuad(
+    private data class SecondaryQuint(
         val goals: List<SavingsGoal>,
         val debts: List<Debt>,
         val recurring: List<RecurringBill>,
+        val categories: List<CustomCategory>,
         val monthKey: String
     )
 

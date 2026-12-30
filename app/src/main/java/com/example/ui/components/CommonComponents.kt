@@ -189,12 +189,13 @@ fun TransactionRow(
     currencySymbol: String,
     hideBalances: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customCategories: List<com.example.data.CustomCategory> = emptyList()
 ) {
     val category = if (tx.transactionType == TransactionType.TRANSFER) {
         CategoryCatalog.transferCategory
     } else {
-        CategoryCatalog.find(tx.categoryKey)
+        CategoryCatalog.find(tx.categoryKey, customCategories)
     }
     val semantics = CaudalThemeExtras.colors
     val amountColor = when (tx.transactionType) {
@@ -208,8 +209,16 @@ fun TransactionRow(
         TransactionType.TRANSFER -> ""
     }
     val subtitle = when (tx.transactionType) {
-        TransactionType.TRANSFER -> "$accountName → ${toAccountName ?: "Cuenta"}"
-        else -> if (tx.note.isNotBlank()) "$accountName · ${tx.note}" else accountName
+        TransactionType.TRANSFER -> buildString {
+            append("$accountName → ${toAccountName ?: "Cuenta"}")
+            val fee = tx.feeCents ?: 0L
+            if (fee > 0L) append(" · Comisión ${FormatUtils.formatMoney(fee, currencySymbol, hideBalances)}")
+        }
+        else -> buildString {
+            append(accountName)
+            if (!tx.subcategory.isNullOrBlank()) append(" · ${tx.subcategory}")
+            if (tx.note.isNotBlank()) append(" · ${tx.note}")
+        }
     }
     val title = when (tx.transactionType) {
         TransactionType.TRANSFER -> tx.note.ifBlank { "Transferencia" }
@@ -240,6 +249,15 @@ fun TransactionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (tx.tags.isNotEmpty()) {
+                Text(
+                    text = tx.tags.take(3).joinToString(" ") { "#$it" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         Text(

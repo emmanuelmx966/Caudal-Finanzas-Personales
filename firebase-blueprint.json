@@ -5,46 +5,24 @@
       "description": "Personal finance user profile and preferences stored at /users/{userId}.",
       "type": "object",
       "properties": {
-        "displayName": {
-          "type": "string",
-          "description": "Display name of the user."
-        },
-        "email": {
-          "type": "string",
-          "description": "Email address from Google Sign-In (owner-only PII)."
-        },
+        "displayName": { "type": "string", "description": "Display name of the user." },
+        "email": { "type": "string", "description": "Email address from Google Sign-In (owner-only PII)." },
         "currencyCode": {
           "type": "string",
-          "description": "ISO currency code such as USD, EUR, MXN, COP, ARS, CLP, PEN.",
+          "description": "ISO currency code.",
           "enum": ["USD", "EUR", "MXN", "COP", "ARS", "CLP", "PEN", "GTQ", "DOP", "CRC", "UYU", "BOB", "PYG"]
         },
-        "currencySymbol": {
-          "type": "string",
-          "description": "Currency symbol displayed alongside amounts."
-        },
-        "monthlyBudgetGoalCents": {
-          "type": "integer",
-          "description": "Optional overall monthly spending target in minor units (cents)."
-        },
-        "themeMode": {
-          "type": "string",
-          "description": "User theme preference.",
-          "enum": ["SYSTEM", "LIGHT", "DARK"]
-        },
-        "hideBalances": {
-          "type": "boolean",
-          "description": "Whether to mask monetary amounts on overview screens."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "currencySymbol": { "type": "string", "description": "Currency symbol displayed alongside amounts." },
+        "monthlyBudgetGoalCents": { "type": "integer", "description": "Optional overall monthly spending target in minor units (cents)." },
+        "themeMode": { "type": "string", "description": "User theme preference.", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "hideBalances": { "type": "boolean", "description": "Whether to mask monetary amounts on overview screens." },
+        "dateFormat": { "type": "string", "description": "Preferred date format.", "enum": ["DMY", "MDY"] },
+        "firstDayOfWeek": { "type": "string", "description": "Preferred first day of week.", "enum": ["MONDAY", "SUNDAY"] },
+        "savingsGoalPct": { "type": "integer", "description": "Monthly savings rate goal percentage (0 to 100)." },
+        "onboardingDone": { "type": "boolean", "description": "Whether onboarding has been completed." },
+        "secureScreenEnabled": { "type": "boolean", "description": "Whether FLAG_SECURE screen privacy is enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["displayName", "currencyCode", "currencySymbol", "themeMode", "hideBalances", "createdAt", "updatedAt"]
     },
@@ -53,45 +31,21 @@
       "description": "Personal financial account (cash, bank, savings, credit card, investment).",
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "description": "User-defined account label."
-        },
-        "type": {
-          "type": "string",
-          "description": "Account category.",
-          "enum": ["CASH", "CHECKING", "SAVINGS", "CREDIT_CARD", "INVESTMENT"]
-        },
-        "balanceCents": {
-          "type": "integer",
-          "description": "Current balance in minor units (cents). Credit cards store owed balance as positive or negative depending on usage; net worth handles sign."
-        },
-        "creditLimitCents": {
-          "type": "integer",
-          "description": "Optional credit limit in cents for credit card accounts."
-        },
-        "colorHex": {
-          "type": "string",
-          "description": "Hex color token for account card accent."
-        },
-        "iconKey": {
-          "type": "string",
-          "description": "Icon identifier for account display."
-        },
-        "includedInNetWorth": {
-          "type": "boolean",
-          "description": "Whether the account contributes to net worth calculation."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "name": { "type": "string", "description": "User-defined account label." },
+        "type": { "type": "string", "description": "Account category.", "enum": ["CASH", "CHECKING", "SAVINGS", "CREDIT_CARD", "INVESTMENT"] },
+        "balanceCents": { "type": "integer", "description": "Current balance in minor units (cents)." },
+        "creditLimitCents": { "type": "integer", "description": "Optional credit limit in cents for credit card accounts." },
+        "colorHex": { "type": "string", "description": "Hex color token for account card accent." },
+        "iconKey": { "type": "string", "description": "Icon identifier for account display." },
+        "includedInNetWorth": { "type": "boolean", "description": "Whether the account contributes to net worth calculation." },
+        "archived": { "type": "boolean", "description": "Soft-delete archive flag." },
+        "referenceNumber": { "type": "string", "description": "Optional masked account reference label." },
+        "statementDay": { "type": "integer", "description": "Optional credit card statement cutoff day (1 to 31)." },
+        "paymentDueDay": { "type": "integer", "description": "Optional credit card payment due day (1 to 31)." },
+        "investmentKind": { "type": "string", "description": "Optional investment asset type label." },
+        "linkedGoalId": { "type": "string", "description": "Optional linked savings goal document ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["name", "type", "balanceCents", "colorHex", "iconKey", "includedInNetWorth", "createdAt", "updatedAt"]
     },
@@ -100,49 +54,22 @@
       "description": "Recorded income, expense, or transfer between accounts.",
       "type": "object",
       "properties": {
-        "type": {
-          "type": "string",
-          "description": "Transaction direction.",
-          "enum": ["EXPENSE", "INCOME", "TRANSFER"]
-        },
-        "amountCents": {
-          "type": "integer",
-          "description": "Positive monetary amount in minor units (cents)."
-        },
-        "categoryKey": {
-          "type": "string",
-          "description": "Category key such as FOOD, TRANSPORT, SALARY, etc."
-        },
-        "accountId": {
-          "type": "string",
-          "description": "Source or primary account document ID."
-        },
-        "toAccountId": {
-          "type": "string",
-          "description": "Optional destination account document ID for transfers."
-        },
-        "note": {
-          "type": "string",
-          "description": "Optional merchant or memo description."
-        },
-        "dateMillis": {
-          "type": "integer",
-          "description": "User-selected transaction date in epoch milliseconds."
-        },
-        "recurringId": {
-          "type": "string",
-          "description": "Optional reference to a recurring bill document ID."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "type": { "type": "string", "description": "Transaction direction.", "enum": ["EXPENSE", "INCOME", "TRANSFER"] },
+        "amountCents": { "type": "integer", "description": "Positive monetary amount in minor units (cents)." },
+        "categoryKey": { "type": "string", "description": "Category key such as FOOD, TRANSPORT, SALARY, or custom_{id}." },
+        "accountId": { "type": "string", "description": "Source or primary account document ID." },
+        "toAccountId": { "type": "string", "description": "Optional destination account document ID for transfers." },
+        "note": { "type": "string", "description": "Optional merchant or memo description." },
+        "dateMillis": { "type": "integer", "description": "User-selected transaction date in epoch milliseconds." },
+        "recurringId": { "type": "string", "description": "Optional reference to a recurring bill document ID." },
+        "feeCents": { "type": "integer", "description": "Optional transfer fee in cents." },
+        "subcategory": { "type": "string", "description": "Optional subcategory label." },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional custom tags (up to 10)." },
+        "deleted": { "type": "boolean", "description": "Soft-delete trash flag." },
+        "deletedAtMillis": { "type": "integer", "description": "Epoch millis when moved to trash." },
+        "clientRequestId": { "type": "string", "description": "Idempotency identifier used as document ID on create." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["type", "amountCents", "categoryKey", "accountId", "note", "dateMillis", "createdAt", "updatedAt"]
     },
@@ -151,32 +78,13 @@
       "description": "Monthly spending limit for a specific expense category.",
       "type": "object",
       "properties": {
-        "categoryKey": {
-          "type": "string",
-          "description": "Expense category identifier."
-        },
-        "monthlyLimitCents": {
-          "type": "integer",
-          "description": "Monthly spending limit in minor units (cents)."
-        },
-        "monthKey": {
-          "type": "string",
-          "description": "Year-month key in YYYY-MM format."
-        },
-        "alertThresholdPct": {
-          "type": "integer",
-          "description": "Warning threshold percentage (50 to 100)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "categoryKey": { "type": "string", "description": "Expense category identifier." },
+        "monthlyLimitCents": { "type": "integer", "description": "Monthly spending limit in minor units (cents)." },
+        "monthKey": { "type": "string", "description": "Year-month key in YYYY-MM format." },
+        "alertThresholdPct": { "type": "integer", "description": "Warning threshold percentage (50 to 100)." },
+        "rollover": { "type": "boolean", "description": "Whether unused budget rolls over from the previous month." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["categoryKey", "monthlyLimitCents", "monthKey", "alertThresholdPct", "createdAt", "updatedAt"]
     },
@@ -185,40 +93,16 @@
       "description": "Personal savings goal with target and accumulated progress.",
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "description": "Goal title."
-        },
-        "targetAmountCents": {
-          "type": "integer",
-          "description": "Target amount in minor units (cents)."
-        },
-        "currentAmountCents": {
-          "type": "integer",
-          "description": "Currently saved amount in minor units (cents)."
-        },
-        "targetDateMillis": {
-          "type": "integer",
-          "description": "Optional target date in epoch milliseconds."
-        },
-        "colorHex": {
-          "type": "string",
-          "description": "Hex accent color."
-        },
-        "iconKey": {
-          "type": "string",
-          "description": "Icon identifier."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "name": { "type": "string", "description": "Goal title." },
+        "targetAmountCents": { "type": "integer", "description": "Target amount in minor units (cents)." },
+        "currentAmountCents": { "type": "integer", "description": "Currently saved amount in minor units (cents)." },
+        "targetDateMillis": { "type": "integer", "description": "Optional target date in epoch milliseconds." },
+        "colorHex": { "type": "string", "description": "Hex accent color." },
+        "iconKey": { "type": "string", "description": "Icon identifier." },
+        "accountId": { "type": "string", "description": "Optional linked account document ID." },
+        "priority": { "type": "integer", "description": "Priority rank from 1 (high) to 5 (low)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["name", "targetAmountCents", "currentAmountCents", "colorHex", "iconKey", "createdAt", "updatedAt"]
     },
@@ -227,49 +111,17 @@
       "description": "Debt owed by the user or money lent to another person.",
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "description": "Debt or loan title."
-        },
-        "direction": {
-          "type": "string",
-          "description": "Whether the user owes money or is owed money.",
-          "enum": ["OWED_BY_ME", "OWED_TO_ME"]
-        },
-        "totalAmountCents": {
-          "type": "integer",
-          "description": "Original principal amount in minor units (cents)."
-        },
-        "remainingAmountCents": {
-          "type": "integer",
-          "description": "Remaining unpaid balance in minor units (cents)."
-        },
-        "interestRatePct": {
-          "type": "number",
-          "description": "Annual interest rate percentage (0 to 200)."
-        },
-        "minimumPaymentCents": {
-          "type": "integer",
-          "description": "Suggested periodic payment in cents."
-        },
-        "dueDayOfMonth": {
-          "type": "integer",
-          "description": "Monthly due day (1 to 31)."
-        },
-        "counterparty": {
-          "type": "string",
-          "description": "Optional lender, bank, or person name."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "name": { "type": "string", "description": "Debt or loan title." },
+        "direction": { "type": "string", "description": "Whether the user owes money or is owed money.", "enum": ["OWED_BY_ME", "OWED_TO_ME"] },
+        "totalAmountCents": { "type": "integer", "description": "Original principal amount in minor units (cents)." },
+        "remainingAmountCents": { "type": "integer", "description": "Remaining unpaid balance in minor units (cents)." },
+        "interestRatePct": { "type": "number", "description": "Annual interest rate percentage (0 to 200)." },
+        "interestType": { "type": "string", "description": "Interest rate type.", "enum": ["FIXED", "VARIABLE"] },
+        "minimumPaymentCents": { "type": "integer", "description": "Suggested periodic payment in cents." },
+        "dueDayOfMonth": { "type": "integer", "description": "Monthly due day (1 to 31)." },
+        "counterparty": { "type": "string", "description": "Optional lender, bank, or person name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["name", "direction", "totalAmountCents", "remainingAmountCents", "interestRatePct", "minimumPaymentCents", "dueDayOfMonth", "counterparty", "createdAt", "updatedAt"]
     },
@@ -278,52 +130,34 @@
       "description": "Scheduled recurring expense or income reminder.",
       "type": "object",
       "properties": {
-        "title": {
-          "type": "string",
-          "description": "Name of subscription, bill, or recurring income."
-        },
-        "type": {
-          "type": "string",
-          "description": "Whether recurring entry is expense or income.",
-          "enum": ["EXPENSE", "INCOME"]
-        },
-        "amountCents": {
-          "type": "integer",
-          "description": "Expected amount in minor units (cents)."
-        },
-        "categoryKey": {
-          "type": "string",
-          "description": "Category key."
-        },
-        "accountId": {
-          "type": "string",
-          "description": "Linked account document ID."
-        },
-        "frequency": {
-          "type": "string",
-          "description": "Recurrence interval.",
-          "enum": ["WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"]
-        },
-        "nextDueMillis": {
-          "type": "integer",
-          "description": "Next scheduled due date in epoch milliseconds."
-        },
-        "active": {
-          "type": "boolean",
-          "description": "Whether the recurring reminder is active."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "title": { "type": "string", "description": "Name of subscription, bill, or recurring income." },
+        "type": { "type": "string", "description": "Whether recurring entry is expense or income.", "enum": ["EXPENSE", "INCOME"] },
+        "amountCents": { "type": "integer", "description": "Expected amount in minor units (cents)." },
+        "categoryKey": { "type": "string", "description": "Category key." },
+        "accountId": { "type": "string", "description": "Linked account document ID." },
+        "frequency": { "type": "string", "description": "Recurrence interval.", "enum": ["WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"] },
+        "nextDueMillis": { "type": "integer", "description": "Next scheduled due date in epoch milliseconds." },
+        "active": { "type": "boolean", "description": "Whether the recurring reminder is active." },
+        "unused": { "type": "boolean", "description": "Optional flag marking a subscription as unused." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["title", "type", "amountCents", "categoryKey", "accountId", "frequency", "nextDueMillis", "active", "createdAt", "updatedAt"]
+    },
+    "CustomCategory": {
+      "title": "CustomCategory",
+      "description": "User-defined income or expense category with optional subcategories.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Display name of the custom category." },
+        "type": { "type": "string", "description": "Transaction type for this category.", "enum": ["EXPENSE", "INCOME"] },
+        "colorHex": { "type": "string", "description": "Hex accent color." },
+        "iconKey": { "type": "string", "description": "Icon identifier from CategoryCatalog." },
+        "subcategories": { "type": "array", "items": { "type": "string" }, "description": "Optional subcategory labels." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "type", "colorHex", "iconKey", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -354,6 +188,10 @@
     "/users/{userId}/recurring/{recurringId}": {
       "schema": { "$ref": "#/entities/RecurringBill" },
       "description": "User's recurring bills and scheduled income."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomCategory" },
+      "description": "User's custom categories and subcategories."
     }
   }
 }

@@ -10,16 +10,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,12 +47,16 @@ import com.example.ui.components.CashflowBarChart
 import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.MonthlyExpenseHeatmap
+import com.example.ui.components.SavingsLineAreaChart
 import com.example.ui.theme.CaudalThemeExtras
 
 @Composable
 fun AnalyticsScreen(
     data: FinanceDashboardData,
     onAddTransaction: () -> Unit,
+    onExportCsv: () -> Unit,
+    onExportPdf: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -64,23 +73,27 @@ fun AnalyticsScreen(
         }
     }
 
-    val periodTransactions = remember(data.transactions, monthKeys) {
-        if (monthKeys == null) data.transactions
-        else data.transactions.filter { FormatUtils.monthKeyFromMillis(it.dateMillis) in monthKeys }
+    val periodTransactions = remember(data.activeTransactions, monthKeys) {
+        if (monthKeys == null) data.activeTransactions
+        else data.activeTransactions.filter { FormatUtils.monthKeyFromMillis(it.dateMillis) in monthKeys }
     }
     val periodIncome = periodTransactions.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents }
     val periodExpense = periodTransactions.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents }
     val periodNet = periodIncome - periodExpense
     val savingsRate = if (periodIncome <= 0L) 0 else (((periodIncome - periodExpense).toDouble() / periodIncome.toDouble()) * 100.0).toInt().coerceIn(-999, 100)
-    val expenseBreakdown = remember(data.transactions, monthKeys) {
+    val expenseBreakdown = remember(data.activeTransactions, data.customCategories, monthKeys) {
         data.breakdownForMonths(TransactionType.EXPENSE, monthKeys)
     }
-    val incomeBreakdown = remember(data.transactions, monthKeys) {
+    val incomeBreakdown = remember(data.activeTransactions, data.customCategories, monthKeys) {
         data.breakdownForMonths(TransactionType.INCOME, monthKeys)
     }
-    val sixMonthSeries = remember(data.transactions, data.selectedMonthKey) {
+    val tagBreakdown = remember(data.activeTransactions, monthKeys) {
+        data.tagBreakdownForMonths(monthKeys)
+    }
+    val sixMonthSeries = remember(data.activeTransactions, data.selectedMonthKey) {
         data.lastSixMonthsSeries()
     }
+    val insights = remember(data) { data.buildInsights() }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -114,6 +127,33 @@ fun AnalyticsScreen(
                         contentDescription = stringResource(R.string.action_share_report),
                         tint = MaterialTheme.colorScheme.primary
                     )
+                }
+            }
+        }
+
+        // Export action strip
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportCsv,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("analytics_export_csv_btn")
+                ) {
+                    Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Exportar CSV")
+                }
+                OutlinedButton(
+                    onClick = onExportPdf,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("analytics_export_pdf_btn")
+                ) {
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reporte PDF")
                 }
             }
         }
@@ -164,6 +204,27 @@ fun AnalyticsScreen(
             }
         }
 
+        // Auto-insights card
+        if (insights.isNotEmpty()) {
+            item {
+                EditorialCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Hallazgos del mes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        insights.forEach { text ->
+                            Text(
+                                text = "• $text",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Cashflow 6-Month Chart
         item {
             EditorialCard {
@@ -176,6 +237,45 @@ fun AnalyticsScreen(
                     Spacer(Modifier.height(12.dp))
                     CashflowBarChart(
                         points = sixMonthSeries,
+                        currencySymbol = data.currencySymbol,
+                        hideBalances = data.hideBalances
+                    )
+                }
+            }
+        }
+
+        // Cumulative Savings Line/Area Chart
+        item {
+            EditorialCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Tendencia de ahorro acumulado",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SavingsLineAreaChart(
+                        points = sixMonthSeries,
+                        currencySymbol = data.currencySymbol,
+                        hideBalances = data.hideBalances
+                    )
+                }
+            }
+        }
+
+        // Monthly Spending Heatmap
+        item {
+            EditorialCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Mapa de calor diario (${FormatUtils.formatMonthLabel(data.selectedMonthKey)})",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    MonthlyExpenseHeatmap(
+                        monthKey = data.selectedMonthKey,
+                        dailyExpenses = data.dailyExpensesForMonth(data.selectedMonthKey),
                         currencySymbol = data.currencySymbol,
                         hideBalances = data.hideBalances
                     )
@@ -214,8 +314,43 @@ fun AnalyticsScreen(
                             currencySymbol = data.currencySymbol,
                             hideBalances = data.hideBalances,
                             selectedCategoryKey = selectedExpenseKey,
-                            onSelectCategory = { selectedExpenseKey = it }
+                            onSelectCategory = { selectedExpenseKey = it },
+                            customCategories = data.customCategories
                         )
+                    }
+                }
+            }
+        }
+
+        // Tag Breakdown
+        if (tagBreakdown.isNotEmpty()) {
+            item {
+                EditorialCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Gastos por etiqueta",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        tagBreakdown.take(8).forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "#${item.tag} (${item.count} mov.)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = FormatUtils.formatMoney(item.totalCents, data.currencySymbol, data.hideBalances),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantics.expense
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -265,7 +400,7 @@ fun AnalyticsScreen(
             }
         }
 
-        // Daily insight card
+        // Executive summary card
         item {
             val daysDiv = when (periodOption) {
                 0 -> 30

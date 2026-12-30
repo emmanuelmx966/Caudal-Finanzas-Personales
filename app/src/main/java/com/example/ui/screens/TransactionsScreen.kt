@@ -14,17 +14,26 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.CategoryCatalog
 import com.example.data.FormatUtils
 import com.example.data.TransactionRecord
 import com.example.data.TransactionType
@@ -41,8 +49,17 @@ import com.example.ui.FinanceDashboardData
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.MonthlyExpenseHeatmap
+import com.example.ui.components.SegmentedTabRow
 import com.example.ui.components.TransactionRow
 import com.example.ui.theme.CaudalThemeExtras
+
+private enum class TxSortOrder(val label: String) {
+    DATE_DESC("Fecha ↓"),
+    AMOUNT_DESC("Monto ↓"),
+    AMOUNT_ASC("Monto ↑"),
+    CATEGORY("Categoría")
+}
 
 @Composable
 fun TransactionsScreen(
@@ -52,24 +69,52 @@ fun TransactionsScreen(
     onResetMonth: () -> Unit,
     onAddTransaction: () -> Unit,
     onEditTransaction: (TransactionRecord) -> Unit,
+    onRestoreTransaction: (TransactionRecord) -> Unit,
+    onPermanentDeleteTransaction: (TransactionRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedTypeFilter by remember { mutableStateOf<TransactionType?>(null) }
+    var selectedAccountFilter by remember { mutableStateOf<String?>(null) }
+    var selectedTagFilter by remember { mutableStateOf<String?>(null) }
+    var sortOrder by remember { mutableStateOf(TxSortOrder.DATE_DESC) }
+    var calendarMode by remember { mutableStateOf(false) }
+    var sectionTab by remember { mutableIntStateOf(0) } // 0 = Activos, 1 = Papelera
     val semantics = CaudalThemeExtras.colors
 
-    val filteredTransactions = remember(data.monthTransactions, searchQuery, selectedTypeFilter) {
-        data.monthTransactions.filter { tx ->
+    val filteredTransactions = remember(
+        data.monthTransactions,
+        data.customCategories,
+        searchQuery,
+        selectedTypeFilter,
+        selectedAccountFilter,
+        selectedTagFilter,
+        sortOrder
+    ) {
+        val base = data.monthTransactions.filter { tx ->
             val matchesType = selectedTypeFilter == null || tx.transactionType == selectedTypeFilter
+            val matchesAccount = selectedAccountFilter == null ||
+                tx.accountId == selectedAccountFilter || tx.toAccountId == selectedAccountFilter
+            val matchesTag = selectedTagFilter == null || tx.tags.contains(selectedTagFilter)
+            val catLabel = data.categoryLabel(tx.categoryKey)
+            val amountStr = FormatUtils.centsToInputString(tx.amountCents)
             val matchesQuery = searchQuery.isBlank() ||
                 tx.note.contains(searchQuery, ignoreCase = true) ||
-                CategoryCatalog.find(tx.categoryKey).label.contains(searchQuery, ignoreCase = true) ||
+                catLabel.contains(searchQuery, ignoreCase = true) ||
+                amountStr.contains(searchQuery, ignoreCase = true) ||
+                tx.tags.any { it.contains(searchQuery, ignoreCase = true) } ||
                 (data.accountById(tx.accountId)?.name?.contains(searchQuery, ignoreCase = true) == true)
-            matchesType && matchesQuery
+            matchesType && matchesAccount && matchesTag && matchesQuery
+        }
+        when (sortOrder) {
+            TxSortOrder.DATE_DESC -> base.sortedByDescending { it.dateMillis }
+            TxSortOrder.AMOUNT_DESC -> base.sortedByDescending { it.amountCents }
+            TxSortOrder.AMOUNT_ASC -> base.sortedBy { it.amountCents }
+            TxSortOrder.CATEGORY -> base.sortedBy { data.categoryLabel(it.categoryKey) }
         }
     }
 
-    val groupedByDay = remember(filteredTransactions) {
+    val groupedByDay = remember(filteredTransactions, sortOrder) {
         filteredTransactions.groupBy { FormatUtils.dayStartMillis(it.dateMillis) }
             .toSortedMap(compareByDescending { it })
     }
@@ -80,11 +125,99 @@ fun TransactionsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                text = "Movimientos",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Movimientos",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (sectionTab == 0) {
+                    Row {
+                        IconButton(
+                            onClick = {
+                                val nextIdx = (TxSortOrder.entries.indexOf(sortOrder) + 1) % TxSortOrder.entries.size
+                                sortOrder = TxSortOrder.entries[nextIdx]
+                            },
+                            modifier = Modifier.testTag("tx_sort_btn")
+                        ) {
+                            Icon(Icons.Rounded.SwapVert, contentDescription = "Cambiar orden: ${sortOrder.label}")
+                        }
+                        IconButton(
+                            onClick = { calendarMode = !calendarMode },
+                            modifier = Modifier.testTag("tx_view_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (calendarMode) Icons.Rounded.FormatListBulleted else Icons.Rounded.CalendarMonth,
+                                contentDescription = if (calendarMode) "Vista de lista" else "Vista de calendario"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SegmentedTabRow(
+                options = listOf("Activos", "Papelera (${data.trashTransactions.size})"),
+                selectedIndex = sectionTab,
+                onSelect = { sectionTab = it }
             )
+        }
+
+        if (sectionTab == 1) {
+            if (data.trashTransactions.isEmpty()) {
+                item {
+                    EditorialCard {
+                        EmptyStatePanel(
+                            title = "Papelera vacía",
+                            message = "Los movimientos que elimines permanecerán aquí durante 30 días por si deseas restaurarlos.",
+                            showIllustration = false
+                        )
+                    }
+                }
+            } else {
+                items(data.trashTransactions, key = { it.id }) { tx ->
+                    EditorialCard {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            TransactionRow(
+                                tx = tx,
+                                accountName = data.accountById(tx.accountId)?.name ?: "Cuenta",
+                                toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
+                                currencySymbol = data.currencySymbol,
+                                hideBalances = data.hideBalances,
+                                onClick = {},
+                                customCategories = data.customCategories
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onRestoreTransaction(tx) },
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
+                                    Text(" Restaurar")
+                                }
+                                OutlinedButton(
+                                    onClick = { onPermanentDeleteTransaction(tx) },
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    Text(" Borrar", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return@LazyColumn
         }
 
         item {
@@ -124,12 +257,32 @@ fun TransactionsScreen(
             }
         }
 
+        if (calendarMode) {
+            item {
+                EditorialCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Mapa de gastos diarios",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        MonthlyExpenseHeatmap(
+                            monthKey = data.selectedMonthKey,
+                            dailyExpenses = data.dailyExpensesForMonth(data.selectedMonthKey),
+                            currencySymbol = data.currencySymbol,
+                            hideBalances = data.hideBalances
+                        )
+                    }
+                }
+            }
+        }
+
         // Search
         item {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar por nota, categoría o cuenta") },
+                placeholder = { Text("Buscar por nota, monto, categoría o #etiqueta") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -146,7 +299,7 @@ fun TransactionsScreen(
             )
         }
 
-        // Filter Chips
+        // Type Filter Chips + Sort label
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
@@ -177,19 +330,51 @@ fun TransactionsScreen(
                         label = { Text("Transferencias") }
                     )
                 }
+                item {
+                    FilterChip(
+                        selected = sortOrder != TxSortOrder.DATE_DESC,
+                        onClick = {
+                            val nextIdx = (TxSortOrder.entries.indexOf(sortOrder) + 1) % TxSortOrder.entries.size
+                            sortOrder = TxSortOrder.entries[nextIdx]
+                        },
+                        label = { Text("Orden: ${sortOrder.label}") }
+                    )
+                }
             }
         }
 
-        if (groupedByDay.isEmpty()) {
+        // Account & Tag Filter Chips
+        if (data.activeAccounts.size > 1 || data.allAvailableTags.isNotEmpty()) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(data.activeAccounts, key = { "acc_${it.id}" }) { acc ->
+                        FilterChip(
+                            selected = selectedAccountFilter == acc.id,
+                            onClick = { selectedAccountFilter = if (selectedAccountFilter == acc.id) null else acc.id },
+                            label = { Text(acc.name) }
+                        )
+                    }
+                    items(data.allAvailableTags, key = { "tag_$it" }) { tag ->
+                        FilterChip(
+                            selected = selectedTagFilter == tag,
+                            onClick = { selectedTagFilter = if (selectedTagFilter == tag) null else tag },
+                            label = { Text("#$tag") }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filteredTransactions.isEmpty()) {
             item {
                 EditorialCard {
                     EmptyStatePanel(
-                        title = if (searchQuery.isNotBlank() || selectedTypeFilter != null) {
+                        title = if (searchQuery.isNotBlank() || selectedTypeFilter != null || selectedAccountFilter != null || selectedTagFilter != null) {
                             "Sin resultados"
                         } else {
                             "Sin movimientos este mes"
                         },
-                        message = if (searchQuery.isNotBlank() || selectedTypeFilter != null) {
+                        message = if (searchQuery.isNotBlank() || selectedTypeFilter != null || selectedAccountFilter != null || selectedTagFilter != null) {
                             "Prueba cambiando los filtros o el término de búsqueda."
                         } else {
                             "Registra ingresos, gastos o transferencias para llevar un historial preciso."
@@ -197,6 +382,30 @@ fun TransactionsScreen(
                         actionLabel = "Agregar movimiento",
                         onAction = onAddTransaction
                     )
+                }
+            }
+        } else if (sortOrder != TxSortOrder.DATE_DESC) {
+            item {
+                EditorialCard {
+                    Column {
+                        filteredTransactions.forEachIndexed { idx, tx ->
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 72.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                            TransactionRow(
+                                tx = tx,
+                                accountName = data.accountById(tx.accountId)?.name ?: "Cuenta",
+                                toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
+                                currencySymbol = data.currencySymbol,
+                                hideBalances = data.hideBalances,
+                                onClick = { onEditTransaction(tx) },
+                                customCategories = data.customCategories
+                            )
+                        }
+                    }
                 }
             }
         } else {
@@ -246,7 +455,8 @@ fun TransactionsScreen(
                                         toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
                                         currencySymbol = data.currencySymbol,
                                         hideBalances = data.hideBalances,
-                                        onClick = { onEditTransaction(tx) }
+                                        onClick = { onEditTransaction(tx) },
+                                        customCategories = data.customCategories
                                     )
                                 }
                             }

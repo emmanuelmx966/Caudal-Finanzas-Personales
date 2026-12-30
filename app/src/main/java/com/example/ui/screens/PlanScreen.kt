@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.Budget
 import com.example.data.CategoryCatalog
+import com.example.data.CustomCategory
 import com.example.data.FormatUtils
 import com.example.data.RecurringBill
 import com.example.data.TransactionType
@@ -57,9 +60,11 @@ fun PlanScreen(
     onResetMonth: () -> Unit,
     onAddBudget: () -> Unit,
     onEditBudget: (Budget) -> Unit,
+    onOpenEnvelopeTransfer: () -> Unit,
     onAddRecurring: () -> Unit,
     onEditRecurring: (RecurringBill) -> Unit,
     onPayRecurring: (RecurringBill) -> Unit,
+    onToggleRecurringUnused: (RecurringBill) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -103,8 +108,8 @@ fun PlanScreen(
                     val ratio = spent.toFloat() / limit.toFloat()
                     val remaining = data.totalBudgetLimitCents - spent
                     val statusColor = when {
-                        ratio >= 1f -> semantics.expense
-                        ratio >= 0.8f -> semantics.warning
+                        ratio > 0.9f -> semantics.expense
+                        ratio >= 0.7f -> semantics.warning
                         else -> semantics.income
                     }
                     EditorialCard {
@@ -132,7 +137,7 @@ fun PlanScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "de ${FormatUtils.formatMoney(data.totalBudgetLimitCents, data.currencySymbol, data.hideBalances)} presupuestados",
+                                text = "de ${FormatUtils.formatMoney(data.totalBudgetLimitCents, data.currencySymbol, data.hideBalances)} efectivos (incluye rollover)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -162,6 +167,18 @@ fun PlanScreen(
                                     )
                                 }
                             }
+                            if (data.monthBudgets.size >= 2) {
+                                Spacer(Modifier.height(12.dp))
+                                OutlinedButton(
+                                    onClick = onOpenEnvelopeTransfer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_envelope_transfer_btn")
+                                ) {
+                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Mover dinero entre sobres")
+                                }
+                            }
                         }
                     }
                 }
@@ -180,7 +197,7 @@ fun PlanScreen(
                     EditorialCard {
                         EmptyStatePanel(
                             title = "Sin presupuestos para este mes",
-                            message = "Define límites por categoría para recibir alertas visuales antes de pasarte.",
+                            message = "Define sobres mensuales por categoría con rollover automático y alertas de color (<70%, 70–90%, >90%).",
                             actionLabel = "Crear presupuesto",
                             onAction = onAddBudget
                         )
@@ -190,14 +207,44 @@ fun PlanScreen(
                 items(data.monthBudgets, key = { it.id }) { budget ->
                     BudgetItemCard(
                         budget = budget,
+                        effectiveLimitCents = data.effectiveBudgetLimitCents(budget),
                         spentCents = data.spentForCategoryInMonth(budget.categoryKey, budget.monthKey),
                         currencySymbol = data.currencySymbol,
                         hideBalances = data.hideBalances,
+                        customCategories = data.customCategories,
                         onClick = { onEditBudget(budget) }
                     )
                 }
             }
         } else {
+            if (data.monthlySubscriptionsEstimateCents > 0L) {
+                val now = System.currentTimeMillis()
+                val dueNext7 = data.activeRecurringUpcoming.count {
+                    val d = (it.nextDueMillis - now) / (1000L * 60L * 60L * 24L)
+                    d in 0..7
+                }
+                val unusedCount = data.recurringBills.count { it.unused }
+                item {
+                    EditorialCard {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Estimado mensual de suscripciones y fijos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = FormatUtils.formatMoney(data.monthlySubscriptionsEstimateCents, data.currencySymbol, data.hideBalances),
+                                style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$dueNext7 vencimiento(s) en los próximos 7 días" +
+                                    if (unusedCount > 0) " · $unusedCount sin usar" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (unusedCount > 0) semantics.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 SectionHeader(
                     title = "Pagos e ingresos recurrentes",
@@ -218,13 +265,15 @@ fun PlanScreen(
                     }
                 }
             } else {
-                items(data.recurringBills, key = { it.id }) { bill ->
+                items(data.recurringBills.sortedBy { it.nextDueMillis }, key = { it.id }) { bill ->
                     RecurringBillCard(
                         bill = bill,
                         accountName = data.accountById(bill.accountId)?.name ?: "Cuenta",
                         currencySymbol = data.currencySymbol,
                         hideBalances = data.hideBalances,
+                        customCategories = data.customCategories,
                         onPay = { onPayRecurring(bill) },
+                        onToggleUnused = { onToggleRecurringUnused(bill) },
                         onEdit = { onEditRecurring(bill) }
                     )
                 }
@@ -250,25 +299,29 @@ fun PlanScreen(
 @Composable
 private fun BudgetItemCard(
     budget: Budget,
+    effectiveLimitCents: Long,
     spentCents: Long,
     currencySymbol: String,
     hideBalances: Boolean,
+    customCategories: List<CustomCategory>,
     onClick: () -> Unit
 ) {
-    val category = CategoryCatalog.find(budget.categoryKey)
+    val category = CategoryCatalog.find(budget.categoryKey, customCategories)
     val semantics = CaudalThemeExtras.colors
-    val ratio = if (budget.monthlyLimitCents > 0L) spentCents.toFloat() / budget.monthlyLimitCents.toFloat() else 0f
+    val ratio = if (effectiveLimitCents > 0L) spentCents.toFloat() / effectiveLimitCents.toFloat() else 0f
     val pct = (ratio * 100).toInt()
     val statusColor = when {
-        ratio >= 1f -> semantics.expense
-        pct >= budget.alertThresholdPct -> semantics.warning
+        ratio > 0.9f -> semantics.expense
+        ratio >= 0.7f -> semantics.warning
         else -> semantics.income
     }
     val statusLabel = when {
         ratio >= 1f -> "Excedido"
-        pct >= budget.alertThresholdPct -> "Cerca del límite"
+        ratio > 0.9f -> "Crítico"
+        ratio >= 0.7f -> "Atención"
         else -> "En control"
     }
+    val rolloverAdded = (effectiveLimitCents - budget.monthlyLimitCents).coerceAtLeast(0L)
 
     EditorialCard(onClick = onClick) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -286,8 +339,11 @@ private fun BudgetItemCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val rolloverText = if (rolloverAdded > 0L) {
+                        " (+${FormatUtils.formatMoney(rolloverAdded, currencySymbol, hideBalances, decimals = 0)} rollover)"
+                    } else if (budget.rollover) " (rollover activo)" else ""
                     Text(
-                        text = "${FormatUtils.formatMoney(spentCents, currencySymbol, hideBalances)} / ${FormatUtils.formatMoney(budget.monthlyLimitCents, currencySymbol, hideBalances)}",
+                        text = "${FormatUtils.formatMoney(spentCents, currencySymbol, hideBalances)} / ${FormatUtils.formatMoney(effectiveLimitCents, currencySymbol, hideBalances)}$rolloverText",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -311,7 +367,7 @@ private fun BudgetItemCard(
                     color = statusColor,
                     fontWeight = FontWeight.SemiBold
                 )
-                val diff = budget.monthlyLimitCents - spentCents
+                val diff = effectiveLimitCents - spentCents
                 Text(
                     text = if (diff >= 0) "Disponible: ${FormatUtils.formatMoney(diff, currencySymbol, hideBalances)}"
                     else "Exceso: ${FormatUtils.formatMoney(-diff, currencySymbol, hideBalances)}",
@@ -329,10 +385,12 @@ private fun RecurringBillCard(
     accountName: String,
     currencySymbol: String,
     hideBalances: Boolean,
+    customCategories: List<CustomCategory>,
     onPay: () -> Unit,
+    onToggleUnused: () -> Unit,
     onEdit: () -> Unit
 ) {
-    val category = CategoryCatalog.find(bill.categoryKey)
+    val category = CategoryCatalog.find(bill.categoryKey, customCategories)
     val semantics = CaudalThemeExtras.colors
     val now = System.currentTimeMillis()
     val daysUntil = ((bill.nextDueMillis - now) / (1000L * 60L * 60L * 24L))
@@ -340,12 +398,14 @@ private fun RecurringBillCard(
     val isDueSoon = !isOverdue && daysUntil <= 5
     val statusColor = when {
         !bill.active -> MaterialTheme.colorScheme.onSurfaceVariant
+        bill.unused -> semantics.warning
         isOverdue -> semantics.expense
         isDueSoon -> semantics.warning
         else -> semantics.income
     }
     val statusText = when {
         !bill.active -> "Pausado"
+        bill.unused -> "Sin usar"
         isOverdue -> "Vencido"
         isDueSoon -> "Próximo"
         else -> "Al día"
@@ -392,8 +452,16 @@ private fun RecurringBillCard(
                     )
                 }
             }
+            if (bill.transactionType == TransactionType.EXPENSE) {
+                Spacer(Modifier.height(8.dp))
+                FilterChip(
+                    selected = bill.unused,
+                    onClick = onToggleUnused,
+                    label = { Text(if (bill.unused) "Marcada sin usar" else "Marcar sin usar") }
+                )
+            }
             if (bill.active) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

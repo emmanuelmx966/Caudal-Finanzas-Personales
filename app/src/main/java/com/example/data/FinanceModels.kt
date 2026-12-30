@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -40,6 +41,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import kotlin.math.ceil
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -53,8 +55,25 @@ enum class ThemeMode(val label: String) {
     DARK("Oscuro");
 
     companion object {
-        fun fromRaw(raw: String): ThemeMode =
-            entries.firstOrNull { it.name == raw } ?: SYSTEM
+        fun fromRaw(raw: String): ThemeMode = entries.firstOrNull { it.name == raw } ?: SYSTEM
+    }
+}
+
+enum class DateFormatPref(val label: String, val pattern: String) {
+    DMY("DD/MM/YYYY", "dd/MM/yyyy"),
+    MDY("MM/DD/YYYY", "MM/dd/yyyy");
+
+    companion object {
+        fun fromRaw(raw: String): DateFormatPref = entries.firstOrNull { it.name == raw } ?: DMY
+    }
+}
+
+enum class FirstDayPref(val label: String) {
+    MONDAY("Lunes"),
+    SUNDAY("Domingo");
+
+    companion object {
+        fun fromRaw(raw: String): FirstDayPref = entries.firstOrNull { it.name == raw } ?: MONDAY
     }
 }
 
@@ -66,8 +85,7 @@ enum class AccountType(val label: String, val defaultIconKey: String, val defaul
     INVESTMENT("Inversión", "graph", "#7B4B94");
 
     companion object {
-        fun fromRaw(raw: String): AccountType =
-            entries.firstOrNull { it.name == raw } ?: CHECKING
+        fun fromRaw(raw: String): AccountType = entries.firstOrNull { it.name == raw } ?: CHECKING
     }
 }
 
@@ -77,8 +95,7 @@ enum class TransactionType(val label: String) {
     TRANSFER("Transferencia");
 
     companion object {
-        fun fromRaw(raw: String): TransactionType =
-            entries.firstOrNull { it.name == raw } ?: EXPENSE
+        fun fromRaw(raw: String): TransactionType = entries.firstOrNull { it.name == raw } ?: EXPENSE
     }
 }
 
@@ -87,9 +104,22 @@ enum class DebtDirection(val label: String) {
     OWED_TO_ME("Me deben");
 
     companion object {
-        fun fromRaw(raw: String): DebtDirection =
-            entries.firstOrNull { it.name == raw } ?: OWED_BY_ME
+        fun fromRaw(raw: String): DebtDirection = entries.firstOrNull { it.name == raw } ?: OWED_BY_ME
     }
+}
+
+enum class InterestType(val label: String) {
+    FIXED("Fijo"),
+    VARIABLE("Variable");
+
+    companion object {
+        fun fromRaw(raw: String): InterestType = entries.firstOrNull { it.name == raw } ?: FIXED
+    }
+}
+
+enum class DebtPayoffStrategy(val label: String, val hint: String) {
+    SNOWBALL("Bola de nieve", "Liquida primero el saldo más pequeño"),
+    AVALANCHE("Avalancha", "Ataca primero la tasa de interés más alta")
 }
 
 enum class RecurrenceFrequency(val label: String) {
@@ -99,8 +129,7 @@ enum class RecurrenceFrequency(val label: String) {
     YEARLY("Anual");
 
     companion object {
-        fun fromRaw(raw: String): RecurrenceFrequency =
-            entries.firstOrNull { it.name == raw } ?: MONTHLY
+        fun fromRaw(raw: String): RecurrenceFrequency = entries.firstOrNull { it.name == raw } ?: MONTHLY
     }
 }
 
@@ -131,16 +160,18 @@ data class FinanceCategory(
     val label: String,
     val icon: ImageVector,
     val color: Color,
-    val forIncome: Boolean = false
+    val forIncome: Boolean = false,
+    val isCustom: Boolean = false,
+    val subcategories: List<String> = emptyList()
 )
 
 object CategoryCatalog {
     val expenseCategories = listOf(
-        FinanceCategory("FOOD", "Alimentación", Icons.Rounded.Restaurant, Color(0xFFD97706)),
+        FinanceCategory("FOOD", "Alimentación", Icons.Rounded.Restaurant, Color(0xFFD97706), subcategories = listOf("Restaurantes", "Delivery", "Snacks")),
         FinanceCategory("GROCERIES", "Supermercado", Icons.Rounded.ShoppingCart, Color(0xFF0E7490)),
         FinanceCategory("HOUSING", "Vivienda", Icons.Rounded.Home, Color(0xFF0B422D)),
-        FinanceCategory("BILLS", "Servicios", Icons.Rounded.ReceiptLong, Color(0xFF4A6FA5)),
-        FinanceCategory("TRANSPORT", "Transporte", Icons.Rounded.DirectionsCar, Color(0xFF2B6CB0)),
+        FinanceCategory("BILLS", "Servicios", Icons.Rounded.ReceiptLong, Color(0xFF4A6FA5), subcategories = listOf("Luz", "Agua", "Gas", "Internet")),
+        FinanceCategory("TRANSPORT", "Transporte", Icons.Rounded.DirectionsCar, Color(0xFF2B6CB0), subcategories = listOf("Gasolina", "Público", "App")),
         FinanceCategory("HEALTH", "Salud", Icons.Rounded.LocalHospital, Color(0xFFBC3C32)),
         FinanceCategory("SUBSCRIPTIONS", "Suscripciones", Icons.Rounded.Subscriptions, Color(0xFF7B4B94)),
         FinanceCategory("LEISURE", "Ocio", Icons.Rounded.Movie, Color(0xFFA44A68)),
@@ -177,12 +208,26 @@ object CategoryCatalog {
     private val byKey: Map<String, FinanceCategory> =
         (expenseCategories + incomeCategories + transferCategory).associateBy { it.key }
 
-    fun find(key: String): FinanceCategory = byKey[key] ?: expenseCategories.last()
+    fun find(key: String, customCategories: List<CustomCategory> = emptyList()): FinanceCategory {
+        byKey[key]?.let { return it }
+        val custom = customCategories.firstOrNull { "custom_${it.id}" == key || it.id == key }
+        if (custom != null) return custom.toFinanceCategory()
+        return expenseCategories.last()
+    }
 
-    fun forType(type: TransactionType): List<FinanceCategory> = when (type) {
-        TransactionType.EXPENSE -> expenseCategories
-        TransactionType.INCOME -> incomeCategories
-        TransactionType.TRANSFER -> listOf(transferCategory)
+    fun forType(
+        type: TransactionType,
+        customCategories: List<CustomCategory> = emptyList()
+    ): List<FinanceCategory> {
+        val base = when (type) {
+            TransactionType.EXPENSE -> expenseCategories
+            TransactionType.INCOME -> incomeCategories
+            TransactionType.TRANSFER -> return listOf(transferCategory)
+        }
+        val custom = customCategories
+            .filter { it.type == type.name }
+            .map { it.toFinanceCategory() }
+        return base + custom
     }
 
     fun accountIcon(iconKey: String): ImageVector = when (iconKey) {
@@ -197,6 +242,12 @@ object CategoryCatalog {
         "car" -> Icons.Rounded.DirectionsCar
         "school" -> Icons.Rounded.School
         "laptop" -> Icons.Rounded.Laptop
+        "coffee" -> Icons.Rounded.LocalCafe
+        "food" -> Icons.Rounded.Restaurant
+        "shopping" -> Icons.Rounded.ShoppingBag
+        "health" -> Icons.Rounded.LocalHospital
+        "star" -> Icons.Rounded.Star
+        "pets" -> Icons.Rounded.Pets
         else -> Icons.Rounded.AccountBalanceWallet
     }
 
@@ -211,6 +262,21 @@ object CategoryCatalog {
         "graph" to "Inversión"
     )
 
+    val customCategoryIcons = listOf(
+        "star" to "Destacado",
+        "coffee" to "Café",
+        "food" to "Comida",
+        "shopping" to "Compras",
+        "health" to "Salud",
+        "home" to "Hogar",
+        "car" to "Auto",
+        "flight" to "Viaje",
+        "pets" to "Mascotas",
+        "laptop" to "Tech"
+    )
+
+    val investmentKinds = listOf("Acciones", "ETF / Fondos", "Bonos", "Bienes raíces", "Otro")
+
     val accentColorsHex = listOf(
         "#0B422D",
         "#148259",
@@ -221,6 +287,70 @@ object CategoryCatalog {
         "#1D8A99",
         "#A44A68"
     )
+}
+
+object FinanceCalculations {
+    fun computeNetWorth(
+        accounts: List<Account>,
+        debts: List<Debt>
+    ): Triple<Long, Long, Long> {
+        val activeIncluded = accounts.filter { !it.archived && it.includedInNetWorth }
+        val assets = activeIncluded.filter { it.balanceCents > 0L }.sumOf { it.balanceCents } +
+            debts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.sumOf { it.remainingAmountCents }
+        val liabilities = activeIncluded.filter { it.balanceCents < 0L }.sumOf { -it.balanceCents } +
+            debts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.sumOf { it.remainingAmountCents }
+        return Triple(assets, liabilities, assets - liabilities)
+    }
+
+    fun computeSavingsRatePct(incomeCents: Long, expenseCents: Long): Int {
+        if (incomeCents <= 0L) return 0
+        return (((incomeCents - expenseCents).toDouble() / incomeCents.toDouble()) * 100.0)
+            .toInt()
+            .coerceIn(-999, 100)
+    }
+
+    fun computeEffectiveBudgetLimit(
+        budget: Budget,
+        previousMonthBudget: Budget?,
+        previousMonthSpentCents: Long
+    ): Long {
+        if (!budget.rollover || previousMonthBudget == null) return budget.monthlyLimitCents
+        val unused = (previousMonthBudget.monthlyLimitCents - previousMonthSpentCents).coerceAtLeast(0L)
+        return budget.monthlyLimitCents + unused
+    }
+
+    fun sortDebtsByStrategy(debts: List<Debt>, strategy: DebtPayoffStrategy): List<Debt> {
+        val active = debts.filter { it.remainingAmountCents > 0L }
+        val settled = debts.filter { it.remainingAmountCents <= 0L }
+        val sortedActive = when (strategy) {
+            DebtPayoffStrategy.SNOWBALL -> active.sortedBy { it.remainingAmountCents }
+            DebtPayoffStrategy.AVALANCHE -> active.sortedByDescending { it.interestRatePct }
+        }
+        return sortedActive + settled
+    }
+
+    fun estimatePayoffMonths(
+        remainingCents: Long,
+        monthlyPaymentCents: Long,
+        annualInterestRatePct: Double
+    ): Int? {
+        if (remainingCents <= 0L) return 0
+        if (monthlyPaymentCents <= 0L) return null
+        val monthlyRate = (annualInterestRatePct / 100.0) / 12.0
+        if (monthlyRate <= 0.0) {
+            return ceil(remainingCents.toDouble() / monthlyPaymentCents.toDouble()).toInt()
+        }
+        var balance = remainingCents.toDouble()
+        val payment = monthlyPaymentCents.toDouble()
+        // Guard against payments smaller than monthly interest
+        if (payment <= balance * monthlyRate) return null
+        var months = 0
+        while (balance > 0.0 && months < 600) {
+            balance = balance * (1.0 + monthlyRate) - payment
+            months++
+        }
+        return if (months >= 600) null else months
+    }
 }
 
 @Keep
@@ -234,6 +364,11 @@ data class UserProfile(
     val monthlyBudgetGoalCents: Long = 0L,
     val themeMode: String = ThemeMode.SYSTEM.name,
     val hideBalances: Boolean = false,
+    val dateFormat: String = DateFormatPref.DMY.name,
+    val firstDayOfWeek: String = FirstDayPref.MONDAY.name,
+    val savingsGoalPct: Long = 20L,
+    val onboardingDone: Boolean = false,
+    val secureScreenEnabled: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -249,6 +384,12 @@ data class Account(
     val colorHex: String = "#0B422D",
     val iconKey: String = "bank",
     val includedInNetWorth: Boolean = true,
+    val archived: Boolean = false,
+    val referenceNumber: String? = null,
+    val statementDay: Long? = null,
+    val paymentDueDay: Long? = null,
+    val investmentKind: String? = null,
+    val linkedGoalId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -267,6 +408,12 @@ data class TransactionRecord(
     val note: String = "",
     val dateMillis: Long = 0L,
     val recurringId: String? = null,
+    val feeCents: Long? = null,
+    val subcategory: String? = null,
+    val tags: List<String> = emptyList(),
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
+    val clientRequestId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -281,6 +428,7 @@ data class Budget(
     val monthlyLimitCents: Long = 0L,
     val monthKey: String = "",
     val alertThresholdPct: Long = 80L,
+    val rollover: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -295,6 +443,8 @@ data class SavingsGoal(
     val targetDateMillis: Long? = null,
     val colorHex: String = "#148259",
     val iconKey: String = "shield",
+    val accountId: String? = null,
+    val priority: Long = 3L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -308,6 +458,7 @@ data class Debt(
     val totalAmountCents: Long = 0L,
     val remainingAmountCents: Long = 0L,
     val interestRatePct: Double = 0.0,
+    val interestType: String = InterestType.FIXED.name,
     val minimumPaymentCents: Long = 0L,
     val dueDayOfMonth: Long = 1L,
     val counterparty: String = "",
@@ -315,6 +466,7 @@ data class Debt(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val debtDirection: DebtDirection get() = DebtDirection.fromRaw(direction)
+    val interestTypeEnum: InterestType get() = InterestType.fromRaw(interestType)
 }
 
 @Keep
@@ -329,9 +481,33 @@ data class RecurringBill(
     val frequency: String = RecurrenceFrequency.MONTHLY.name,
     val nextDueMillis: Long = 0L,
     val active: Boolean = true,
+    val unused: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val transactionType: TransactionType get() = TransactionType.fromRaw(type)
     val recurrenceFrequency: RecurrenceFrequency get() = RecurrenceFrequency.fromRaw(frequency)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CustomCategory(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val type: String = TransactionType.EXPENSE.name,
+    val colorHex: String = "#0B422D",
+    val iconKey: String = "star",
+    val subcategories: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toFinanceCategory(): FinanceCategory = FinanceCategory(
+        key = "custom_$id",
+        label = name,
+        icon = CategoryCatalog.accountIcon(iconKey),
+        color = FormatUtils.parseHexColor(colorHex),
+        forIncome = type == TransactionType.INCOME.name,
+        isCustom = true,
+        subcategories = subcategories
+    )
 }

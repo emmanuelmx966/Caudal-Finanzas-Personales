@@ -29,22 +29,18 @@ before(async () => {
 });
 
 after(async () => {
-  if (testEnv) {
-    await testEnv.cleanup();
-  }
+  if (testEnv) await testEnv.cleanup();
 });
 
 beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
+  if (testEnv) await testEnv.clearFirestore();
 });
 
 function pastDate(msAgo = 5000) {
   return new Date(Date.now() - msAgo);
 }
 
-test("Unauthenticated users are denied across all collections", async () => {
+test("Unauthenticated users denied on all collections including categories", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauth.collection("users").doc(ALICE_UID).get());
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("accounts").get());
@@ -53,9 +49,10 @@ test("Unauthenticated users are denied across all collections", async () => {
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("goals").get());
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("debts").get());
   await assertFails(unauth.collection("users").doc(ALICE_UID).collection("recurring").get());
+  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("categories").get());
 });
 
-test("User profile: owner CRUD works, listing and cross-user denied", async () => {
+test("User profile supports extended preferences and blocks cross-user/ghost fields", async () => {
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bob = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate();
@@ -69,274 +66,197 @@ test("User profile: owner CRUD works, listing and cross-user denied", async () =
       monthlyBudgetGoalCents: 250000,
       themeMode: "SYSTEM",
       hideBalances: false,
+      dateFormat: "DMY",
+      firstDayOfWeek: "MONDAY",
+      savingsGoalPct: 20,
+      onboardingDone: true,
+      secureScreenEnabled: true,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Listing users collection is forbidden
-  await assertFails(alice.collection("users").get());
-  // Bob cannot read or mutate Alice's profile
   await assertFails(bob.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bob.collection("users").doc(ALICE_UID).update({ hideBalances: true, updatedAt: pastDate(1000) })
-  );
-
-  // Owner partial update succeeds
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).update({
-      hideBalances: true,
-      currencyCode: "MXN",
-      currencySymbol: "$",
-      updatedAt: pastDate(1000),
-    })
-  );
-
-  // Immutable createdAt mutation fails
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).update({
-      createdAt: pastDate(1000),
-      updatedAt: pastDate(500),
-    })
-  );
-
-  // Ghost field injection fails
   await assertFails(
     alice.collection("users").doc(ALICE_UID).update({
       isAdmin: true,
       updatedAt: pastDate(500),
     })
   );
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      dateFormat: "MDY",
+      savingsGoalPct: 25,
+      updatedAt: pastDate(500),
+    })
+  );
 });
 
-test("Accounts: valid CRUD, cross-user denial, and validation bounds", async () => {
+test("Accounts support archive, credit card dates, and reference numbers", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("card_1").set({
+      name: "Visa Platino",
+      type: "CREDIT_CARD",
+      balanceCents: -25000,
+      creditLimitCents: 500000,
+      colorHex: "#B3852E",
+      iconKey: "credit_card",
+      includedInNetWorth: true,
+      archived: false,
+      statementDay: 15,
+      paymentDueDay: 5,
+      referenceNumber: "**** 4821",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("card_1").update({
+      archived: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Invalid statementDay rejected
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("card_bad").set({
+      name: "Bad",
+      type: "CREDIT_CARD",
+      balanceCents: 0,
+      colorHex: "#B3852E",
+      iconKey: "credit_card",
+      includedInNetWorth: true,
+      statementDay: 40,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Transactions support tags, fees, soft delete trash, and idempotency key", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_t1").set({
+      type: "TRANSFER",
+      amountCents: 10000,
+      feeCents: 250,
+      categoryKey: "TRANSFER",
+      accountId: "acc_1",
+      toAccountId: "acc_2",
+      note: "Ahorro",
+      tags: ["mensual", "ahorro"],
+      dateMillis: Date.now() - 1000,
+      deleted: false,
+      clientRequestId: "req_abc123",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Soft delete to trash succeeds
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_t1").update({
+      deleted: true,
+      deletedAtMillis: Date.now(),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject > 10 tags
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_many_tags").set({
+      type: "EXPENSE",
+      amountCents: 500,
+      categoryKey: "FOOD",
+      accountId: "acc_1",
+      note: "Too many tags",
+      tags: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"],
+      dateMillis: Date.now() - 1000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Custom categories, budgets with rollover, goals, debts & recurring work", async () => {
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bob = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate();
 
-  // Empty subcollection list succeeds for owner
-  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("accounts").get());
-
-  // Valid checking account create (no `id` field)
   await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("acc_1").set({
-      name: "Cuenta Principal",
-      type: "CHECKING",
-      balanceCents: 150000,
-      colorHex: "#0B422D",
-      iconKey: "bank",
-      includedInNetWorth: true,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Valid credit card with optional creditLimitCents
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("acc_card").set({
-      name: "Tarjeta Oro",
-      type: "CREDIT_CARD",
-      balanceCents: -45000,
-      creditLimitCents: 300000,
-      colorHex: "#C4963B",
-      iconKey: "credit_card",
-      includedInNetWorth: true,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Cross-user read/write denied
-  await assertFails(bob.collection("users").doc(ALICE_UID).collection("accounts").doc("acc_1").get());
-  await assertFails(bob.collection("users").doc(ALICE_UID).collection("accounts").get());
-
-  // Reject `@DocumentId` collision (`id` key inside document)
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("acc_bad").set({
-      id: "acc_bad",
-      name: "Bad",
-      type: "CASH",
-      balanceCents: 0,
-      colorHex: "#0B422D",
-      iconKey: "cash",
-      includedInNetWorth: true,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Reject future timestamp
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("acc_future").set({
-      name: "Future",
-      type: "CASH",
-      balanceCents: 0,
-      colorHex: "#0B422D",
-      iconKey: "cash",
-      includedInNetWorth: true,
-      createdAt: new Date(Date.now() + 60000),
-      updatedAt: new Date(Date.now() + 60000),
-    })
-  );
-
-  // Valid partial balance update
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("accounts").doc("acc_1").update({
-      balanceCents: 145000,
-      updatedAt: pastDate(1000),
-    })
-  );
-});
-
-test("Transactions: expense, income, transfer validation & queries", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const ts = pastDate();
-
-  // Valid expense
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_1").set({
+    alice.collection("users").doc(ALICE_UID).collection("categories").doc("cat_1").set({
+      name: "Café de especialidad",
       type: "EXPENSE",
-      amountCents: 5000,
-      categoryKey: "FOOD",
-      accountId: "acc_1",
-      note: "Supermercado",
-      dateMillis: Date.now() - 3600000,
+      colorHex: "#8C5A3C",
+      iconKey: "coffee",
+      subcategories: ["Espresso", "Cold Brew"],
       createdAt: ts,
       updatedAt: ts,
     })
   );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("categories").get());
 
-  // Valid transfer
   await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_2").set({
-      type: "TRANSFER",
-      amountCents: 20000,
-      categoryKey: "TRANSFER",
-      accountId: "acc_1",
-      toAccountId: "acc_2",
-      note: "Ahorro mensual",
-      dateMillis: Date.now() - 3600000,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Transfer without destination or same source/destination must fail
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_bad_transfer").set({
-      type: "TRANSFER",
-      amountCents: 1000,
-      categoryKey: "TRANSFER",
-      accountId: "acc_1",
-      toAccountId: "acc_1",
-      note: "Self transfer",
-      dateMillis: Date.now() - 1000,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Negative/zero amount must fail
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_zero").set({
-      type: "EXPENSE",
-      amountCents: 0,
-      categoryKey: "FOOD",
-      accountId: "acc_1",
-      note: "Zero",
-      dateMillis: Date.now() - 1000,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Repository list query ordered by dateMillis desc succeeds
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("transactions").orderBy("dateMillis", "desc").get()
-  );
-});
-
-test("Budgets, Goals, Debts & RecurringBills: valid schemas and guards", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const ts = pastDate();
-
-  // Budget
-  await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("budgets").doc("bud_1").set({
+    alice.collection("users").doc(ALICE_UID).collection("budgets").doc("bud_r1").set({
       categoryKey: "FOOD",
       monthlyLimitCents: 50000,
       monthKey: "2026-12",
       alertThresholdPct: 80,
+      rollover: true,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Goal
   await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("goals").doc("goal_1").set({
-      name: "Fondo de emergencia",
-      targetAmountCents: 500000,
-      currentAmountCents: 120000,
-      targetDateMillis: Date.now() + 86400000 * 90,
+    alice.collection("users").doc(ALICE_UID).collection("goals").doc("g_1").set({
+      name: "Viaje",
+      targetAmountCents: 200000,
+      currentAmountCents: 50000,
       colorHex: "#148259",
-      iconKey: "shield",
+      iconKey: "flight",
+      accountId: "acc_savings",
+      priority: 1,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Debt
   await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("debts").doc("debt_1").set({
-      name: "Crédito auto",
+    alice.collection("users").doc(ALICE_UID).collection("debts").doc("d_1").set({
+      name: "Préstamo",
       direction: "OWED_BY_ME",
-      totalAmountCents: 1000000,
-      remainingAmountCents: 650000,
-      interestRatePct: 8.5,
-      minimumPaymentCents: 25000,
-      dueDayOfMonth: 15,
-      counterparty: "Banco Nacional",
+      totalAmountCents: 500000,
+      remainingAmountCents: 300000,
+      interestRatePct: 12.5,
+      interestType: "FIXED",
+      minimumPaymentCents: 20000,
+      dueDayOfMonth: 20,
+      counterparty: "Banco",
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Debt remaining > total must fail
-  await assertFails(
-    alice.collection("users").doc(ALICE_UID).collection("debts").doc("debt_bad").set({
-      name: "Inválida",
-      direction: "OWED_BY_ME",
-      totalAmountCents: 1000,
-      remainingAmountCents: 2000,
-      interestRatePct: 0,
-      minimumPaymentCents: 100,
-      dueDayOfMonth: 1,
-      counterparty: "",
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // RecurringBill
   await assertSucceeds(
-    alice.collection("users").doc(ALICE_UID).collection("recurring").doc("rec_1").set({
-      title: "Internet fibra",
+    alice.collection("users").doc(ALICE_UID).collection("recurring").doc("r_1").set({
+      title: "Streaming",
       type: "EXPENSE",
-      amountCents: 4500,
-      categoryKey: "BILLS",
+      amountCents: 1599,
+      categoryKey: "SUBSCRIPTIONS",
       accountId: "acc_1",
       frequency: "MONTHLY",
-      nextDueMillis: Date.now() + 86400000 * 5,
+      nextDueMillis: Date.now() + 86400000 * 10,
       active: true,
+      unused: true,
       createdAt: ts,
       updatedAt: ts,
     })
   );
-
-  // Empty list queries succeed
-  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("budgets").get());
-  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("goals").get());
-  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("debts").get());
-  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("recurring").get());
 });

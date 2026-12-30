@@ -95,8 +95,9 @@ fun OverviewScreen(
 ) {
     val firstName = data.profile.displayName.substringBefore(" ").ifBlank { "Bienvenido" }
     val semantics = CaudalThemeExtras.colors
-    val recentTransactions = data.transactions.take(5)
+    val recentTransactions = data.activeTransactions.take(5)
     val upcomingBills = data.activeRecurringUpcoming.take(3)
+    val topInsight = data.buildInsights().firstOrNull()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -151,6 +152,32 @@ fun OverviewScreen(
                 hideBalances = data.hideBalances,
                 onToggleHide = onToggleHideBalances
             )
+        }
+
+        if (topInsight != null) {
+            item {
+                EditorialCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StatusPill(
+                            text = "Idea",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = topInsight,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
         }
 
         // Quick Actions Row
@@ -289,10 +316,10 @@ fun OverviewScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
                     title = "Tus cuentas",
-                    actionLabel = if (data.accounts.isNotEmpty()) "Ver todas" else null,
+                    actionLabel = if (data.activeAccounts.isNotEmpty()) "Ver todas" else null,
                     onActionClick = onNavigateToAccounts
                 )
-                if (data.accounts.isEmpty()) {
+                if (data.activeAccounts.isEmpty()) {
                     EditorialCard {
                         EmptyStatePanel(
                             title = "Empieza creando tus cuentas",
@@ -308,7 +335,7 @@ fun OverviewScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(data.accounts, key = { it.id }) { account ->
+                        items(data.activeAccounts, key = { it.id }) { account ->
                             AccountMiniCard(
                                 account = account,
                                 currencySymbol = data.currencySymbol,
@@ -406,7 +433,7 @@ fun OverviewScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader(
                     title = "Últimos movimientos",
-                    actionLabel = if (data.transactions.isNotEmpty()) "Ver todos" else null,
+                    actionLabel = if (data.activeTransactions.isNotEmpty()) "Ver todos" else null,
                     onActionClick = onNavigateToTransactions
                 )
                 EditorialCard {
@@ -432,7 +459,8 @@ fun OverviewScreen(
                                     toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
                                     currencySymbol = data.currencySymbol,
                                     hideBalances = data.hideBalances,
-                                    onClick = { onEditTransaction(tx) }
+                                    onClick = { onEditTransaction(tx) },
+                                    customCategories = data.customCategories
                                 )
                             }
                         }
@@ -507,7 +535,8 @@ private fun NetWorthHeroCard(
                 style = MaterialTheme.typography.displayLarge,
                 color = Color.White,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onToggleHide)
             )
 
             Spacer(Modifier.height(6.dp))
