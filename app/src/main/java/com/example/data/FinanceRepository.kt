@@ -23,7 +23,7 @@ import java.util.UUID
 class FinanceRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : ProfileRepository, AccountRepository, TransactionRepository, BudgetRepository, PlanningRepository {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -67,7 +67,7 @@ class FinanceRepository(
 
     // --- Observers ---
 
-    fun observeProfile(userId: String): Flow<UserProfile?> = flow {
+    override fun observeProfile(userId: String): Flow<UserProfile?> = flow {
         requireUserId(userId)
         emitAll(
             userDoc(userId).snapshots()
@@ -79,19 +79,20 @@ class FinanceRepository(
         )
     }
 
-    fun observeAccounts(userId: String): Flow<List<Account>> = flow {
+    override fun observeAccounts(userId: String): Flow<List<Account>> = flow {
         requireUserId(userId)
         emitAll(
             accountsCol(userId).snapshots()
                 .map { snap ->
                     snap.toObjects(Account::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.deleted }
                         .sortedBy { it.name.lowercase() }
                 }
                 .logFirestoreErrors(userId, OperationType.LIST, "users/$userId/accounts")
         )
     }
 
-    fun observeTransactions(userId: String): Flow<List<TransactionRecord>> = flow {
+    override fun observeTransactions(userId: String): Flow<List<TransactionRecord>> = flow {
         requireUserId(userId)
         emitAll(
             transactionsCol(userId)
@@ -104,57 +105,64 @@ class FinanceRepository(
         )
     }
 
-    fun observeBudgets(userId: String): Flow<List<Budget>> = flow {
+    override fun observeBudgets(userId: String): Flow<List<Budget>> = flow {
         requireUserId(userId)
         emitAll(
             budgetsCol(userId).snapshots()
-                .map { snap -> snap.toObjects(Budget::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    snap.toObjects(Budget::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.deleted }
+                }
                 .logFirestoreErrors(userId, OperationType.LIST, "users/$userId/budgets")
         )
     }
 
-    fun observeGoals(userId: String): Flow<List<SavingsGoal>> = flow {
+    override fun observeGoals(userId: String): Flow<List<SavingsGoal>> = flow {
         requireUserId(userId)
         emitAll(
             goalsCol(userId).snapshots()
                 .map { snap ->
                     snap.toObjects(SavingsGoal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.deleted }
                         .sortedWith(compareBy<SavingsGoal> { it.priority }.thenBy { it.name.lowercase() })
                 }
                 .logFirestoreErrors(userId, OperationType.LIST, "users/$userId/goals")
         )
     }
 
-    fun observeDebts(userId: String): Flow<List<Debt>> = flow {
+    override fun observeDebts(userId: String): Flow<List<Debt>> = flow {
         requireUserId(userId)
         emitAll(
             debtsCol(userId).snapshots()
                 .map { snap ->
                     snap.toObjects(Debt::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.deleted }
                         .sortedByDescending { it.remainingAmountCents }
                 }
                 .logFirestoreErrors(userId, OperationType.LIST, "users/$userId/debts")
         )
     }
 
-    fun observeRecurring(userId: String): Flow<List<RecurringBill>> = flow {
+    override fun observeRecurring(userId: String): Flow<List<RecurringBill>> = flow {
         requireUserId(userId)
         emitAll(
             recurringCol(userId).snapshots()
                 .map { snap ->
                     snap.toObjects(RecurringBill::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.deleted }
                         .sortedBy { it.nextDueMillis }
                 }
                 .logFirestoreErrors(userId, OperationType.LIST, "users/$userId/recurring")
         )
     }
 
-    fun observeCustomCategories(userId: String): Flow<List<CustomCategory>> = flow {
+    override fun observeCustomCategories(userId: String): Flow<List<CustomCategory>> = flow {
         requireUserId(userId)
         emitAll(
             categoriesCol(userId).snapshots()
                 .map { snap ->
                     snap.toObjects(CustomCategory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.deleted }
                         .sortedBy { it.name.lowercase() }
                 }
                 .logFirestoreErrors(userId, OperationType.LIST, "users/$userId/categories")
@@ -163,7 +171,7 @@ class FinanceRepository(
 
     // --- Profile ---
 
-    suspend fun ensureUserProfile(userId: String, displayName: String, email: String?): Result<Unit> {
+    override suspend fun ensureUserProfile(userId: String, displayName: String, email: String?): Result<Unit> {
         val path = "users/$userId"
         return try {
             requireUserId(userId)
@@ -197,18 +205,18 @@ class FinanceRepository(
         }
     }
 
-    suspend fun updateProfile(
+    override suspend fun updateProfile(
         userId: String,
-        displayName: String? = null,
-        currency: CurrencyOption? = null,
-        themeMode: ThemeMode? = null,
-        hideBalances: Boolean? = null,
-        monthlyBudgetGoalCents: Long? = null,
-        dateFormat: DateFormatPref? = null,
-        firstDayOfWeek: FirstDayPref? = null,
-        savingsGoalPct: Long? = null,
-        onboardingDone: Boolean? = null,
-        secureScreenEnabled: Boolean? = null
+        displayName: String?,
+        currency: CurrencyOption?,
+        themeMode: ThemeMode?,
+        hideBalances: Boolean?,
+        monthlyBudgetGoalCents: Long?,
+        dateFormat: DateFormatPref?,
+        firstDayOfWeek: FirstDayPref?,
+        savingsGoalPct: Long?,
+        onboardingDone: Boolean?,
+        secureScreenEnabled: Boolean?
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
@@ -239,13 +247,13 @@ class FinanceRepository(
 
     // --- Accounts ---
 
-    suspend fun createBasicAccounts(userId: String): Result<Unit> {
+    override suspend fun createBasicAccounts(userId: String): Result<Unit> {
         val path = "users/$userId/accounts"
         return try {
             requireUserId(userId)
             val batch = db.batch()
             val defaults = listOf(
-                Triple("Efectivo", AccountType.CASH, "#148259"),
+                Triple("Efectivo", AccountType.CASH, "#10B981"),
                 Triple("Cuenta bancaria", AccountType.CHECKING, "#0B422D"),
                 Triple("Ahorros", AccountType.SAVINGS, "#2B6CB0")
             )
@@ -261,6 +269,7 @@ class FinanceRepository(
                         "iconKey" to type.defaultIconKey,
                         "includedInNetWorth" to true,
                         "archived" to false,
+                        "deleted" to false,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -276,7 +285,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun saveAccount(
+    override suspend fun saveAccount(
         userId: String,
         accountId: String?,
         name: String,
@@ -335,7 +344,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun setAccountArchived(userId: String, accountId: String, archived: Boolean): Result<Unit> {
+    override suspend fun setAccountArchived(userId: String, accountId: String, archived: Boolean): Result<Unit> {
         val path = "users/$userId/accounts/$accountId"
         return try {
             requireUserId(userId)
@@ -351,24 +360,36 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteAccount(userId: String, accountId: String): Result<Unit> {
+    override suspend fun deleteAccount(userId: String, accountId: String): Result<Unit> {
         val path = "users/$userId/accounts/$accountId"
         return try {
             requireUserId(userId)
             require(accountId.isNotBlank())
-            accountsCol(userId).document(accountId).delete().await()
+            // Soft delete strictly enforced by Firestore rules (allow delete: if false)
+            val batch = db.batch()
+            batch.update(
+                accountsCol(userId).document(accountId),
+                mapOf(
+                    "archived" to true,
+                    "deleted" to true,
+                    "deletedAtMillis" to System.currentTimeMillis(),
+                    "deletedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
 
     // --- Transactions (atomic balance updates, idempotency, fees, tags, soft delete) ---
 
-    suspend fun saveTransaction(
+    override suspend fun saveTransaction(
         userId: String,
         existing: TransactionRecord?,
         type: TransactionType,
@@ -378,11 +399,11 @@ class FinanceRepository(
         toAccountId: String?,
         note: String,
         dateMillis: Long,
-        feeCents: Long? = null,
-        subcategory: String? = null,
-        tags: List<String> = emptyList(),
-        recurringId: String? = null,
-        clientRequestId: String? = null
+        feeCents: Long?,
+        subcategory: String?,
+        tags: List<String>,
+        recurringId: String?,
+        clientRequestId: String
     ): Result<Unit> {
         var path = "users/$userId/transactions"
         return try {
@@ -397,16 +418,16 @@ class FinanceRepository(
             }
 
             // Use clientRequestId as deterministic document ID for idempotency on create!
-            val safeReqId = clientRequestId?.filter { it.isLetterOrDigit() || it == '_' || it == '-' }?.take(64)
+            val safeReqId = sanitizeRequestId(clientRequestId)
             val docRef = when {
                 existing != null && existing.id.isNotBlank() -> transactionsCol(userId).document(existing.id)
-                !safeReqId.isNullOrBlank() -> transactionsCol(userId).document(safeReqId)
+                safeReqId.isNotBlank() -> transactionsCol(userId).document(safeReqId)
                 else -> transactionsCol(userId).document()
             }
             path = docRef.path
 
             // Idempotency guard: if creating with clientRequestId and it already exists, skip duplicate write
-            if (existing == null && !safeReqId.isNullOrBlank()) {
+            if (existing == null && safeReqId.isNotBlank()) {
                 if (docRef.get().await().exists()) {
                     return Result.success(Unit)
                 }
@@ -491,7 +512,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun softDeleteTransaction(userId: String, tx: TransactionRecord): Result<Unit> {
+    override suspend fun softDeleteTransaction(userId: String, tx: TransactionRecord): Result<Unit> {
         val path = "users/$userId/transactions/${tx.id}"
         return try {
             requireUserId(userId)
@@ -503,6 +524,7 @@ class FinanceRepository(
                 mapOf(
                     "deleted" to true,
                     "deletedAtMillis" to System.currentTimeMillis(),
+                    "deletedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -517,7 +539,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun restoreTransaction(userId: String, tx: TransactionRecord): Result<Unit> {
+    override suspend fun restoreTransaction(userId: String, tx: TransactionRecord): Result<Unit> {
         val path = "users/$userId/transactions/${tx.id}"
         return try {
             requireUserId(userId)
@@ -542,13 +564,23 @@ class FinanceRepository(
         }
     }
 
-    suspend fun permanentlyDeleteTransaction(userId: String, tx: TransactionRecord): Result<Unit> {
+    override suspend fun permanentlyDeleteTransaction(userId: String, tx: TransactionRecord): Result<Unit> {
+        // Physical delete is forbidden by Firestore rules (allow delete: if false).
+        // Mark permanently archived via soft delete and atomically revert balance if not yet reverted.
         val path = "users/$userId/transactions/${tx.id}"
         return try {
             requireUserId(userId)
             require(tx.id.isNotBlank())
             val batch = db.batch()
-            batch.delete(transactionsCol(userId).document(tx.id))
+            batch.update(
+                transactionsCol(userId).document(tx.id),
+                mapOf(
+                    "deleted" to true,
+                    "deletedAtMillis" to 1L,
+                    "deletedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             if (!tx.deleted) {
                 applyRevertBalanceDeltas(userId, tx, revert = true, batch = batch)
             }
@@ -557,7 +589,7 @@ class FinanceRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -594,7 +626,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun importTransactionsBatch(
+    override suspend fun importTransactionsBatch(
         userId: String,
         accountId: String,
         rows: List<ParsedCsvRow>
@@ -607,25 +639,30 @@ class FinanceRepository(
             val batch = db.batch()
             var netDelta = 0L
             rows.take(150).forEach { row ->
-                val ref = transactionsCol(userId).document()
-                val reqId = "imp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-                batch.set(
-                    ref,
-                    mapOf(
-                        "type" to row.type.name,
-                        "amountCents" to row.amountCents,
-                        "categoryKey" to row.categoryKey,
-                        "accountId" to accountId,
-                        "note" to row.note,
-                        "dateMillis" to row.dateMillis,
-                        "tags" to row.tags,
-                        "deleted" to false,
-                        "clientRequestId" to reqId,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val reqId = sanitizeRequestId(
+                    row.idempotencyKey.takeIf { it.isNotBlank() }
+                        ?: "imp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
                 )
-                netDelta += if (row.type == TransactionType.INCOME) row.amountCents else -row.amountCents
+                val ref = transactionsCol(userId).document(reqId)
+                if (!ref.get().await().exists()) {
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "type" to row.type.name,
+                            "amountCents" to row.amountCents,
+                            "categoryKey" to row.categoryKey,
+                            "accountId" to accountId,
+                            "note" to row.note,
+                            "dateMillis" to row.dateMillis,
+                            "tags" to row.tags,
+                            "deleted" to false,
+                            "clientRequestId" to reqId,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    netDelta += if (row.type == TransactionType.INCOME) row.amountCents else -row.amountCents
+                }
             }
             if (netDelta != 0L) {
                 val accRef = accountsCol(userId).document(accountId)
@@ -648,7 +685,7 @@ class FinanceRepository(
 
     // --- Budgets (with YNAB envelope transfers & rollover) ---
 
-    suspend fun saveBudget(
+    override suspend fun saveBudget(
         userId: String,
         budgetId: String?,
         categoryKey: String,
@@ -685,7 +722,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun transferBetweenBudgets(
+    override suspend fun transferBetweenBudgets(
         userId: String,
         fromBudget: Budget,
         toBudget: Budget,
@@ -722,22 +759,13 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteBudget(userId: String, budgetId: String): Result<Unit> {
-        return try {
-            requireUserId(userId)
-            budgetsCol(userId).document(budgetId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "users/$userId/budgets/$budgetId")
-            Result.failure(e)
-        }
+    override suspend fun deleteBudget(userId: String, budgetId: String): Result<Unit> {
+        return softDeleteDoc(userId, budgetsCol(userId).document(budgetId))
     }
 
     // --- Savings Goals ---
 
-    suspend fun saveGoal(
+    override suspend fun saveGoal(
         userId: String,
         goalId: String?,
         name: String,
@@ -782,16 +810,23 @@ class FinanceRepository(
         }
     }
 
-    suspend fun contributeToGoal(
+    override suspend fun contributeToGoal(
         userId: String,
         goal: SavingsGoal,
         amountCents: Long,
-        sourceAccountId: String?
+        sourceAccountId: String?,
+        clientRequestId: String
     ): Result<Unit> {
         val path = "users/$userId/goals/${goal.id}"
         return try {
             requireUserId(userId)
             require(amountCents > 0L) { "El aporte debe ser mayor que cero." }
+            val safeReqId = sanitizeRequestId(clientRequestId).ifBlank { "goal_${UUID.randomUUID().toString().replace("-", "").take(20)}" }
+            val txRef = transactionsCol(userId).document(safeReqId)
+            // Idempotency guard: silently ignore duplicate requests
+            if (txRef.get().await().exists()) {
+                return Result.success(Unit)
+            }
             val batch = db.batch()
             batch.update(
                 goalsCol(userId).document(goal.id),
@@ -804,7 +839,7 @@ class FinanceRepository(
                 val accRef = accountsCol(userId).document(sourceAccountId)
                 if (accRef.get().await().exists()) {
                     batch.set(
-                        transactionsCol(userId).document(),
+                        txRef,
                         mapOf(
                             "type" to TransactionType.EXPENSE.name,
                             "amountCents" to amountCents,
@@ -814,6 +849,7 @@ class FinanceRepository(
                             "dateMillis" to System.currentTimeMillis(),
                             "tags" to listOf("meta"),
                             "deleted" to false,
+                            "clientRequestId" to safeReqId,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -834,22 +870,13 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteGoal(userId: String, goalId: String): Result<Unit> {
-        return try {
-            requireUserId(userId)
-            goalsCol(userId).document(goalId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "users/$userId/goals/$goalId")
-            Result.failure(e)
-        }
+    override suspend fun deleteGoal(userId: String, goalId: String): Result<Unit> {
+        return softDeleteDoc(userId, goalsCol(userId).document(goalId))
     }
 
     // --- Debts & Loans ---
 
-    suspend fun saveDebt(
+    override suspend fun saveDebt(
         userId: String,
         debtId: String?,
         name: String,
@@ -897,16 +924,23 @@ class FinanceRepository(
         }
     }
 
-    suspend fun recordDebtPayment(
+    override suspend fun recordDebtPayment(
         userId: String,
         debt: Debt,
         amountCents: Long,
-        accountId: String?
+        accountId: String?,
+        clientRequestId: String
     ): Result<Unit> {
         val path = "users/$userId/debts/${debt.id}"
         return try {
             requireUserId(userId)
             require(amountCents > 0L) { "El abono debe ser mayor que cero." }
+            val safeReqId = sanitizeRequestId(clientRequestId).ifBlank { "debt_${UUID.randomUUID().toString().replace("-", "").take(20)}" }
+            val txRef = transactionsCol(userId).document(safeReqId)
+            // Idempotency guard: silently ignore duplicate requests
+            if (txRef.get().await().exists()) {
+                return Result.success(Unit)
+            }
             val applied = amountCents.coerceAtMost(debt.remainingAmountCents)
             val newRemaining = (debt.remainingAmountCents - applied).coerceAtLeast(0L)
             val batch = db.batch()
@@ -920,7 +954,7 @@ class FinanceRepository(
                     val txType = if (debt.debtDirection == DebtDirection.OWED_BY_ME) TransactionType.EXPENSE else TransactionType.INCOME
                     val delta = if (txType == TransactionType.EXPENSE) -applied else applied
                     batch.set(
-                        transactionsCol(userId).document(),
+                        txRef,
                         mapOf(
                             "type" to txType.name,
                             "amountCents" to applied,
@@ -930,6 +964,7 @@ class FinanceRepository(
                             "dateMillis" to System.currentTimeMillis(),
                             "tags" to listOf("deuda"),
                             "deleted" to false,
+                            "clientRequestId" to safeReqId,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -950,22 +985,13 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteDebt(userId: String, debtId: String): Result<Unit> {
-        return try {
-            requireUserId(userId)
-            debtsCol(userId).document(debtId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "users/$userId/debts/$debtId")
-            Result.failure(e)
-        }
+    override suspend fun deleteDebt(userId: String, debtId: String): Result<Unit> {
+        return softDeleteDoc(userId, debtsCol(userId).document(debtId))
     }
 
     // --- Recurring Bills & Income ---
 
-    suspend fun saveRecurring(
+    override suspend fun saveRecurring(
         userId: String,
         recurringId: String?,
         title: String,
@@ -976,7 +1002,7 @@ class FinanceRepository(
         frequency: RecurrenceFrequency,
         nextDueMillis: Long,
         active: Boolean,
-        unused: Boolean = false
+        unused: Boolean
     ): Result<Unit> {
         var path = "users/$userId/recurring"
         return try {
@@ -1014,7 +1040,7 @@ class FinanceRepository(
         }
     }
 
-    suspend fun toggleRecurringUnused(userId: String, bill: RecurringBill): Result<Unit> {
+    override suspend fun toggleRecurringUnused(userId: String, bill: RecurringBill): Result<Unit> {
         return try {
             requireUserId(userId)
             recurringCol(userId).document(bill.id).update(
@@ -1029,15 +1055,24 @@ class FinanceRepository(
         }
     }
 
-    suspend fun payRecurring(userId: String, bill: RecurringBill): Result<Unit> {
+    override suspend fun payRecurring(
+        userId: String,
+        bill: RecurringBill,
+        clientRequestId: String
+    ): Result<Unit> {
         val path = "users/$userId/recurring/${bill.id}"
         return try {
             requireUserId(userId)
+            val safeReqId = sanitizeRequestId(clientRequestId).ifBlank { "rec_${UUID.randomUUID().toString().replace("-", "").take(20)}" }
+            val txRef = transactionsCol(userId).document(safeReqId)
+            if (txRef.get().await().exists()) {
+                return Result.success(Unit)
+            }
             val batch = db.batch()
             val txType = if (bill.transactionType == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
             val delta = if (txType == TransactionType.INCOME) bill.amountCents else -bill.amountCents
             batch.set(
-                transactionsCol(userId).document(),
+                txRef,
                 mapOf(
                     "type" to txType.name,
                     "amountCents" to bill.amountCents,
@@ -1048,6 +1083,7 @@ class FinanceRepository(
                     "recurringId" to bill.id,
                     "tags" to listOf("recurrente"),
                     "deleted" to false,
+                    "clientRequestId" to safeReqId,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1074,22 +1110,13 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteRecurring(userId: String, recurringId: String): Result<Unit> {
-        return try {
-            requireUserId(userId)
-            recurringCol(userId).document(recurringId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "users/$userId/recurring/$recurringId")
-            Result.failure(e)
-        }
+    override suspend fun deleteRecurring(userId: String, recurringId: String): Result<Unit> {
+        return softDeleteDoc(userId, recurringCol(userId).document(recurringId))
     }
 
     // --- Custom Categories ---
 
-    suspend fun saveCustomCategory(
+    override suspend fun saveCustomCategory(
         userId: String,
         categoryId: String?,
         name: String,
@@ -1129,25 +1156,17 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteCustomCategory(userId: String, categoryId: String): Result<Unit> {
-        return try {
-            requireUserId(userId)
-            categoriesCol(userId).document(categoryId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "users/$userId/categories/$categoryId")
-            Result.failure(e)
-        }
+    override suspend fun deleteCustomCategory(userId: String, categoryId: String): Result<Unit> {
+        return softDeleteDoc(userId, categoriesCol(userId).document(categoryId))
     }
 
-    // --- Privacy: Delete all user subcollection data ---
+    // --- Privacy: GDPR/CCPA Nuclear Option (soft-deletes immutable subcollections + deletes user profile) ---
 
-    suspend fun deleteAllUserData(userId: String): Result<Unit> {
+    override suspend fun deleteAllUserData(userId: String): Result<Unit> {
         val path = "users/$userId"
         return try {
             requireUserId(userId)
+            val nowMillis = System.currentTimeMillis()
             val cols = listOf(
                 accountsCol(userId),
                 transactionsCol(userId),
@@ -1161,10 +1180,22 @@ class FinanceRepository(
                 val docs = col.get().await().documents
                 docs.chunked(400).forEach { chunk ->
                     val batch = db.batch()
-                    chunk.forEach { batch.delete(it.reference) }
+                    chunk.forEach { doc ->
+                        val softUpdate = mutableMapOf<String, Any>(
+                            "deleted" to true,
+                            "deletedAtMillis" to nowMillis,
+                            "deletedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (col.id == "accounts") softUpdate["archived"] = true
+                        if (col.id == "recurring") softUpdate["active"] = false
+                        batch.update(doc.reference, softUpdate)
+                    }
                     batch.commit().await()
                 }
             }
+            // User profile doc allows owner delete in firestore.rules
+            userDoc(userId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1173,4 +1204,33 @@ class FinanceRepository(
             Result.failure(e)
         }
     }
+
+    private suspend fun softDeleteDoc(
+        userId: String,
+        docRef: com.google.firebase.firestore.DocumentReference
+    ): Result<Unit> {
+        return try {
+            requireUserId(userId)
+            val batch = db.batch()
+            batch.update(
+                docRef,
+                mapOf(
+                    "deleted" to true,
+                    "deletedAtMillis" to System.currentTimeMillis(),
+                    "deletedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    private fun sanitizeRequestId(raw: String): String =
+        raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
 }

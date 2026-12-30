@@ -31,7 +31,7 @@ import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,9 +84,11 @@ import com.example.data.TransactionRecord
 import com.example.data.TransactionType
 import com.example.data.UiState
 import com.example.data.signOut
+import com.example.ui.components.DashboardSkeletonLoader
 import com.example.ui.components.GoalConfettiOverlay
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AnalyticsScreen
+import com.example.ui.screens.CashFlowCalendarScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.PlanScreen
@@ -111,6 +113,7 @@ private object Routes {
     const val PLAN = "plan"
     const val ACCOUNTS = "accounts"
     const val ANALYTICS = "analytics"
+    const val CALENDAR = "calendar"
 }
 
 private data class NavDestination(
@@ -198,21 +201,9 @@ fun CaudalApp(
 
     when (val state = uiState) {
         is UiState.Loading -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "Sincronizando tus finanzas…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            DashboardSkeletonLoader(
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+            )
         }
 
         is UiState.Error -> {
@@ -320,7 +311,24 @@ fun CaudalApp(
                             }
                         },
                         floatingActionButton = {
-                            if (currentRoute != Routes.ANALYTICS) {
+                            if (currentRoute == Routes.OVERVIEW) {
+                                ExtendedFloatingActionButton(
+                                    onClick = {
+                                        activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    text = { Text("Registro rápido") },
+                                    shape = RoundedCornerShape(18.dp),
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.testTag("fab_add_transaction")
+                                )
+                            } else if (currentRoute != Routes.ANALYTICS && currentRoute != Routes.CALENDAR) {
                                 FloatingActionButton(
                                     onClick = {
                                         activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
@@ -393,7 +401,18 @@ fun CaudalApp(
                                             onPayRecurring = { viewModel.payRecurring(it) },
                                             onNavigateToTransactions = { navigateTo(Routes.TRANSACTIONS) },
                                             onNavigateToAccounts = { navigateTo(Routes.ACCOUNTS) },
-                                            onNavigateToPlan = { navigateTo(Routes.PLAN) }
+                                            onNavigateToPlan = { navigateTo(Routes.PLAN) },
+                                            onNavigateToCalendar = { navController.navigate(Routes.CALENDAR) }
+                                        )
+                                    }
+
+                                    composable(Routes.CALENDAR) {
+                                        CashFlowCalendarScreen(
+                                            data = data,
+                                            onShiftMonth = { viewModel.shiftMonth(it) },
+                                            onBack = { navController.popBackStack() },
+                                            onPayRecurring = { viewModel.payRecurring(it) },
+                                            onTransactionClick = { activeSheet = ActiveSheet.Transaction(it, it.transactionType) }
                                         )
                                     }
 

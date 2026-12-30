@@ -260,3 +260,135 @@ test("Custom categories, budgets with rollover, goals, debts & recurring work", 
     })
   );
 });
+
+test("Physical delete strictly forbidden on financial collections; soft delete allowed; user delete allowed for owner", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).set({
+      displayName: "Ana",
+      currencyCode: "USD",
+      currencySymbol: "$",
+      themeMode: "SYSTEM",
+      hideBalances: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const userDoc = alice.collection("users").doc(ALICE_UID);
+  await assertSucceeds(
+    userDoc.collection("accounts").doc("a1").set({
+      name: "Banco",
+      type: "CHECKING",
+      balanceCents: 10000,
+      colorHex: "#10B981",
+      iconKey: "bank",
+      includedInNetWorth: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userDoc.collection("transactions").doc("t1").set({
+      type: "EXPENSE",
+      amountCents: 500,
+      categoryKey: "FOOD",
+      accountId: "a1",
+      note: "Almuerzo",
+      dateMillis: Date.now() - 1000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userDoc.collection("budgets").doc("b1").set({
+      categoryKey: "FOOD",
+      monthlyLimitCents: 30000,
+      monthKey: "2026-12",
+      alertThresholdPct: 80,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userDoc.collection("goals").doc("g1").set({
+      name: "Fondo",
+      targetAmountCents: 100000,
+      currentAmountCents: 10000,
+      colorHex: "#10B981",
+      iconKey: "savings",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userDoc.collection("debts").doc("d1").set({
+      name: "Tarjeta",
+      direction: "OWED_BY_ME",
+      totalAmountCents: 50000,
+      remainingAmountCents: 20000,
+      interestRatePct: 24,
+      minimumPaymentCents: 3000,
+      dueDayOfMonth: 15,
+      counterparty: "Banco",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userDoc.collection("recurring").doc("r1").set({
+      title: "Internet",
+      type: "EXPENSE",
+      amountCents: 4500,
+      categoryKey: "BILLS",
+      accountId: "a1",
+      frequency: "MONTHLY",
+      nextDueMillis: Date.now() + 86400000,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userDoc.collection("categories").doc("c1").set({
+      name: "Mascotas",
+      type: "EXPENSE",
+      colorHex: "#334155",
+      iconKey: "pets",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Physical deletes MUST fail on all financial collections
+  await assertFails(userDoc.collection("accounts").doc("a1").delete());
+  await assertFails(userDoc.collection("transactions").doc("t1").delete());
+  await assertFails(userDoc.collection("budgets").doc("b1").delete());
+  await assertFails(userDoc.collection("goals").doc("g1").delete());
+  await assertFails(userDoc.collection("debts").doc("d1").delete());
+  await assertFails(userDoc.collection("recurring").doc("r1").delete());
+  await assertFails(userDoc.collection("categories").doc("c1").delete());
+
+  // Soft deletes MUST succeed on all financial collections
+  const softPayload = {
+    deleted: true,
+    deletedAtMillis: Date.now(),
+    deletedAt: pastDate(500),
+    updatedAt: pastDate(500),
+  };
+  await assertSucceeds(userDoc.collection("accounts").doc("a1").update(softPayload));
+  await assertSucceeds(userDoc.collection("transactions").doc("t1").update(softPayload));
+  await assertSucceeds(userDoc.collection("budgets").doc("b1").update(softPayload));
+  await assertSucceeds(userDoc.collection("goals").doc("g1").update(softPayload));
+  await assertSucceeds(userDoc.collection("debts").doc("d1").update(softPayload));
+  await assertSucceeds(userDoc.collection("recurring").doc("r1").update(softPayload));
+  await assertSucceeds(userDoc.collection("categories").doc("c1").update(softPayload));
+
+  // Cross-user delete of profile denied; owner delete allowed
+  await assertFails(bob.collection("users").doc(ALICE_UID).delete());
+  await assertSucceeds(userDoc.delete());
+});
+

@@ -54,12 +54,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.Account
 import com.example.data.AccountType
@@ -69,7 +72,9 @@ import com.example.data.FormatUtils
 import com.example.data.SavingsGoal
 import com.example.data.TransactionRecord
 import com.example.data.TransactionType
+import com.example.ui.components.CalculatorNumericKeypad
 import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.SaveSuccessBadge
 import com.example.ui.components.SegmentedTabRow
 import java.util.Calendar
 import java.util.TimeZone
@@ -102,10 +107,12 @@ fun TransactionEditorSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     val clientRequestId = remember(existing?.id) {
         existing?.clientRequestId ?: UUID.randomUUID().toString()
     }
     var submitLocked by remember { mutableStateOf(false) }
+    var showSavedBadge by remember { mutableStateOf(false) }
 
     var type by remember { mutableStateOf(existing?.transactionType ?: initialType) }
     var amountText by remember {
@@ -227,17 +234,46 @@ fun TransactionEditorSheet(
                 }
             )
 
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { amountText = it; errorMsg = null },
-                label = { Text("Monto ($currencySymbol)") },
-                prefix = { Text(currencySymbol, fontWeight = FontWeight.Bold) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+            // Large Amount Readout + Calculator-Style Numeric Keypad (3-tap flow)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tx_amount_input")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = if (amountText.isBlank()) "$currencySymbol 0.00" else "$currencySymbol $amountText",
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = when (type) {
+                            TransactionType.EXPENSE -> MaterialTheme.colorScheme.error
+                            TransactionType.INCOME -> MaterialTheme.colorScheme.primary
+                            TransactionType.TRANSFER -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    if (showSavedBadge) {
+                        Spacer(Modifier.height(6.dp))
+                        SaveSuccessBadge()
+                    }
+                }
+            }
+
+            CalculatorNumericKeypad(
+                currentInput = amountText,
+                onValueChange = {
+                    amountText = it
+                    errorMsg = null
+                }
             )
 
             // Account selection
@@ -421,6 +457,8 @@ fun TransactionEditorSheet(
                             errorMsg = "Selecciona una cuenta destino diferente."
                         else -> {
                             submitLocked = true
+                            showSavedBadge = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onSave(
                                 type,
                                 cents,

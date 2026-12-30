@@ -41,7 +41,9 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.util.Calendar
 import kotlin.math.ceil
+import kotlin.math.roundToLong
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -294,12 +296,75 @@ object FinanceCalculations {
         accounts: List<Account>,
         debts: List<Debt>
     ): Triple<Long, Long, Long> {
-        val activeIncluded = accounts.filter { !it.archived && it.includedInNetWorth }
+        val activeIncluded = accounts.filter { !it.archived && !it.deleted && it.includedInNetWorth }
+        val activeDebts = debts.filter { !it.deleted }
         val assets = activeIncluded.filter { it.balanceCents > 0L }.sumOf { it.balanceCents } +
-            debts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.sumOf { it.remainingAmountCents }
+            activeDebts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.sumOf { it.remainingAmountCents }
         val liabilities = activeIncluded.filter { it.balanceCents < 0L }.sumOf { -it.balanceCents } +
-            debts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.sumOf { it.remainingAmountCents }
+            activeDebts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.sumOf { it.remainingAmountCents }
         return Triple(assets, liabilities, assets - liabilities)
+    }
+
+    /**
+     * Safe to Spend ("Saldo Seguro") formula:
+     * currentBalance + scheduledRecurringIncome(<= endOfToday) - scheduledRecurringExpense(<= endOfToday) - unusedAllocatedBudget
+     */
+    fun calculateSafeToSpend(
+        currentBalanceCents: Long,
+        recurringBills: List<RecurringBill>,
+        budgets: List<Budget>,
+        transactions: List<TransactionRecord>,
+        monthKey: String,
+        asOfEndOfDayMillis: Long,
+        accountId: String? = null
+    ): Long {
+        val scopedBills = recurringBills.filter { bill ->
+            bill.active && !bill.deleted &&
+                bill.nextDueMillis <= asOfEndOfDayMillis &&
+                (accountId == null || bill.accountId == accountId)
+        }
+        val scheduledIncome = scopedBills
+            .filter { it.transactionType == TransactionType.INCOME }
+            .sumOf { it.amountCents }
+        val scheduledExpense = scopedBills
+            .filter { it.transactionType == TransactionType.EXPENSE }
+            .sumOf { it.amountCents }
+
+        val unusedAllocatedBudget = if (accountId == null) {
+            val monthExpensesByCat = transactions
+                .filter { !it.deleted && it.transactionType == TransactionType.EXPENSE && FormatUtils.monthKeyFromMillis(it.dateMillis) == monthKey }
+                .groupBy { it.categoryKey }
+                .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+
+            budgets
+                .filter { !it.deleted && it.monthKey == monthKey }
+                .sumOf { budget ->
+                    val spent = monthExpensesByCat[budget.categoryKey] ?: 0L
+                    (budget.monthlyLimitCents - spent).coerceAtLeast(0L)
+                }
+        } else {
+            0L
+        }
+
+        return currentBalanceCents + scheduledIncome - scheduledExpense - unusedAllocatedBudget
+    }
+
+    fun monthlyInterestCents(remainingCents: Long, annualInterestRatePct: Double): Long {
+        if (remainingCents <= 0L || annualInterestRatePct <= 0.0) return 0L
+        val monthlyRate = (annualInterestRatePct / 100.0) / 12.0
+        return (remainingCents.toDouble() * monthlyRate).roundToLong()
+    }
+
+    fun isPaymentCoveringMonthlyInterest(
+        remainingCents: Long,
+        monthlyPaymentCents: Long,
+        annualInterestRatePct: Double
+    ): Boolean {
+        if (remainingCents <= 0L) return true
+        if (monthlyPaymentCents <= 0L) return false
+        val monthlyRate = (annualInterestRatePct / 100.0) / 12.0
+        if (monthlyRate <= 0.0) return true
+        return monthlyPaymentCents.toDouble() > remainingCents.toDouble() * monthlyRate
     }
 
     fun computeSavingsRatePct(incomeCents: Long, expenseCents: Long): Int {
@@ -320,8 +385,9 @@ object FinanceCalculations {
     }
 
     fun sortDebtsByStrategy(debts: List<Debt>, strategy: DebtPayoffStrategy): List<Debt> {
-        val active = debts.filter { it.remainingAmountCents > 0L }
-        val settled = debts.filter { it.remainingAmountCents <= 0L }
+        val visible = debts.filter { !it.deleted }
+        val active = visible.filter { it.remainingAmountCents > 0L }
+        val settled = visible.filter { it.remainingAmountCents <= 0L }
         val sortedActive = when (strategy) {
             DebtPayoffStrategy.SNOWBALL -> active.sortedBy { it.remainingAmountCents }
             DebtPayoffStrategy.AVALANCHE -> active.sortedByDescending { it.interestRatePct }
@@ -342,7 +408,6 @@ object FinanceCalculations {
         }
         var balance = remainingCents.toDouble()
         val payment = monthlyPaymentCents.toDouble()
-        // Guard against payments smaller than monthly interest
         if (payment <= balance * monthlyRate) return null
         var months = 0
         while (balance > 0.0 && months < 600) {
@@ -351,6 +416,135 @@ object FinanceCalculations {
         }
         return if (months >= 600) null else months
     }
+
+    fun estimatePayoffDateMillis(
+        remainingCents: Long,
+        monthlyPaymentCents: Long,
+        annualInterestRatePct: Double,
+        fromMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        val months = estimatePayoffMonths(remainingCents, monthlyPaymentCents, annualInterestRatePct) ?: return null
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = fromMillis
+            add(Calendar.MONTH, months)
+        }
+        return cal.timeInMillis
+    }
+
+    fun expandRecurringOccurrencesInRange(
+        bills: List<RecurringBill>,
+        startMillis: Long,
+        endMillis: Long
+    ): List<Pair<Long, RecurringBill>> {
+        val results = mutableListOf<Pair<Long, RecurringBill>>()
+        bills.filter { it.active && !it.deleted && it.nextDueMillis > 0L }.forEach { bill ->
+            var cursor = bill.nextDueMillis
+            var guard = 0
+            while (cursor <= endMillis && guard < 400) {
+                if (cursor >= startMillis) {
+                    results.add(cursor to bill)
+                }
+                val next = FormatUtils.nextRecurrenceMillis(cursor, bill.recurrenceFrequency)
+                if (next <= cursor) break
+                cursor = next
+                guard++
+            }
+        }
+        return results
+    }
+
+    fun computeMonthCashFlowProjections(
+        monthKey: String,
+        currentLiquidityCents: Long,
+        transactions: List<TransactionRecord>,
+        recurringBills: List<RecurringBill>,
+        todayMillis: Long = System.currentTimeMillis()
+    ): Map<Int, DayCashFlowProjection> {
+        val parts = monthKey.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: return emptyMap()
+        val monthZeroBased = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
+
+        val startCal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val daysInMonth = startCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val endCal = (startCal.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, daysInMonth)
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+
+        val todayEnd = Calendar.getInstance().apply {
+            timeInMillis = todayMillis
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+
+        val realByDay = transactions
+            .filter { !it.deleted && it.dateMillis in startCal.timeInMillis..endCal.timeInMillis }
+            .groupBy { tx ->
+                Calendar.getInstance().apply { timeInMillis = tx.dateMillis }.get(Calendar.DAY_OF_MONTH)
+            }
+
+        val recByDay = expandRecurringOccurrencesInRange(recurringBills, startCal.timeInMillis, endCal.timeInMillis)
+            .groupBy { (dueMillis, _) ->
+                Calendar.getInstance().apply { timeInMillis = dueMillis }.get(Calendar.DAY_OF_MONTH)
+            }
+            .mapValues { (_, pairs) -> pairs.map { it.second } }
+
+        val map = mutableMapOf<Int, DayCashFlowProjection>()
+        var runningBalance = currentLiquidityCents
+
+        for (day in 1..daysInMonth) {
+            val dayStart = (startCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, day) }.timeInMillis
+            val real = realByDay[day].orEmpty()
+            val scheduled = recByDay[day].orEmpty()
+
+            val dayIncome = real.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents } +
+                scheduled.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents }
+            val dayExpense = real.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents } +
+                scheduled.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents }
+
+            if (dayStart > todayEnd) {
+                val futureScheduledDelta = scheduled.sumOf {
+                    if (it.transactionType == TransactionType.INCOME) it.amountCents else -it.amountCents
+                }
+                runningBalance += futureScheduledDelta
+            }
+            val netDelta = dayIncome - dayExpense
+            map[day] = DayCashFlowProjection(
+                dayOfMonth = day,
+                dateMillis = dayStart,
+                projectedBalanceCents = runningBalance,
+                dayNetDeltaCents = netDelta,
+                realTransactions = real,
+                scheduledRecurring = scheduled
+            )
+        }
+        return map
+    }
+}
+
+data class DayCashFlowProjection(
+    val dayOfMonth: Int,
+    val dateMillis: Long,
+    val projectedBalanceCents: Long,
+    val dayNetDeltaCents: Long,
+    val realTransactions: List<TransactionRecord>,
+    val scheduledRecurring: List<RecurringBill>
+) {
+    val hasActivity: Boolean get() = realTransactions.isNotEmpty() || scheduledRecurring.isNotEmpty()
+    val isPositive: Boolean get() = projectedBalanceCents >= 0L
 }
 
 @Keep
@@ -390,6 +584,8 @@ data class Account(
     val paymentDueDay: Long? = null,
     val investmentKind: String? = null,
     val linkedGoalId: String? = null,
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -429,6 +625,8 @@ data class Budget(
     val monthKey: String = "",
     val alertThresholdPct: Long = 80L,
     val rollover: Boolean = false,
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -441,10 +639,12 @@ data class SavingsGoal(
     val targetAmountCents: Long = 0L,
     val currentAmountCents: Long = 0L,
     val targetDateMillis: Long? = null,
-    val colorHex: String = "#148259",
+    val colorHex: String = "#10B981",
     val iconKey: String = "shield",
     val accountId: String? = null,
     val priority: Long = 3L,
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -462,6 +662,8 @@ data class Debt(
     val minimumPaymentCents: Long = 0L,
     val dueDayOfMonth: Long = 1L,
     val counterparty: String = "",
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -482,6 +684,8 @@ data class RecurringBill(
     val nextDueMillis: Long = 0L,
     val active: Boolean = true,
     val unused: Boolean = false,
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -498,6 +702,8 @@ data class CustomCategory(
     val colorHex: String = "#0B422D",
     val iconKey: String = "star",
     val subcategories: List<String> = emptyList(),
+    val deleted: Boolean = false,
+    val deletedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

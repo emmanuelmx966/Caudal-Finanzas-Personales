@@ -4,12 +4,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.Account
+import com.example.data.AccountRepository
 import com.example.data.AccountType
 import com.example.data.Budget
+import com.example.data.BudgetRepository
 import com.example.data.CategoryCatalog
 import com.example.data.CurrencyOption
 import com.example.data.CustomCategory
 import com.example.data.DateFormatPref
+import com.example.data.DayCashFlowProjection
 import com.example.data.Debt
 import com.example.data.DebtDirection
 import com.example.data.DebtPayoffStrategy
@@ -19,11 +22,14 @@ import com.example.data.FirstDayPref
 import com.example.data.FormatUtils
 import com.example.data.InterestType
 import com.example.data.ParsedCsvRow
+import com.example.data.PlanningRepository
+import com.example.data.ProfileRepository
 import com.example.data.RecurrenceFrequency
 import com.example.data.RecurringBill
 import com.example.data.SavingsGoal
 import com.example.data.ThemeMode
 import com.example.data.TransactionRecord
+import com.example.data.TransactionRepository
 import com.example.data.TransactionType
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -40,6 +46,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.UUID
 import kotlin.math.abs
 
 data class CategoryBreakdownItem(
@@ -143,6 +150,53 @@ data class FinanceDashboardData(
 
     val totalBudgetSpentCents: Long
         get() = monthBudgets.sumOf { budget -> spentForCategoryInMonth(budget.categoryKey, selectedMonthKey) }
+
+    val liquidBalanceCents: Long
+        get() = activeAccounts
+            .filter {
+                it.accountType == AccountType.CASH ||
+                    it.accountType == AccountType.CHECKING ||
+                    it.accountType == AccountType.SAVINGS
+            }
+            .sumOf { it.balanceCents }
+
+    fun safeToSpendTodayCents(accountId: String? = null, nowMillis: Long = System.currentTimeMillis()): Long {
+        val endOfDay = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+        val baseBalance = if (accountId != null) {
+            activeAccounts.firstOrNull { it.id == accountId }?.balanceCents ?: 0L
+        } else {
+            liquidBalanceCents
+        }
+        return FinanceCalculations.calculateSafeToSpend(
+            currentBalanceCents = baseBalance,
+            recurringBills = recurringBills,
+            budgets = budgets,
+            transactions = activeTransactions,
+            monthKey = FormatUtils.currentMonthKey(),
+            asOfEndOfDayMillis = endOfDay,
+            accountId = accountId
+        )
+    }
+
+    fun projectedCashFlowForMonth(monthKey: String = selectedMonthKey): Map<Int, DayCashFlowProjection> =
+        FinanceCalculations.computeMonthCashFlowProjections(
+            monthKey = monthKey,
+            currentLiquidityCents = liquidBalanceCents,
+            transactions = activeTransactions,
+            recurringBills = recurringBills
+        )
+
+    fun upcomingSevenDaysRecurring(nowMillis: Long = System.currentTimeMillis()): List<Pair<Long, RecurringBill>> {
+        val end = nowMillis + 7L * 24L * 60L * 60L * 1000L
+        return FinanceCalculations.expandRecurringOccurrencesInRange(recurringBills, nowMillis - 86_400_000L, end)
+            .sortedBy { it.first }
+    }
 
     val safeDailySpendCents: Long
         get() {
@@ -330,11 +384,31 @@ data class FinanceDashboardData(
 }
 
 class FinanceViewModel(
-    private val repository: FinanceRepository,
+    private val profileRepository: ProfileRepository,
+    private val accountRepository: AccountRepository,
+    private val transactionRepository: TransactionRepository,
+    private val budgetRepository: BudgetRepository,
+    private val planningRepository: PlanningRepository,
     private val currentUserId: String,
     initialDisplayName: String,
     initialEmail: String?
 ) : ViewModel() {
+
+    constructor(
+        repository: FinanceRepository,
+        currentUserId: String,
+        initialDisplayName: String,
+        initialEmail: String?
+    ) : this(
+        profileRepository = repository,
+        accountRepository = repository,
+        transactionRepository = repository,
+        budgetRepository = repository,
+        planningRepository = repository,
+        currentUserId = currentUserId,
+        initialDisplayName = initialDisplayName,
+        initialEmail = initialEmail
+    )
 
     private val _selectedMonthKey = MutableStateFlow(FormatUtils.currentMonthKey())
     val selectedMonthKey: StateFlow<String> = _selectedMonthKey.asStateFlow()
@@ -347,15 +421,15 @@ class FinanceViewModel(
 
     init {
         viewModelScope.launch {
-            repository.ensureUserProfile(currentUserId, initialDisplayName, initialEmail)
+            profileRepository.ensureUserProfile(currentUserId, initialDisplayName, initialEmail)
         }
     }
 
     private val coreDataFlow = combine(
-        repository.observeProfile(currentUserId),
-        repository.observeAccounts(currentUserId),
-        repository.observeTransactions(currentUserId),
-        repository.observeBudgets(currentUserId)
+        profileRepository.observeProfile(currentUserId),
+        accountRepository.observeAccounts(currentUserId),
+        transactionRepository.observeTransactions(currentUserId),
+        budgetRepository.observeBudgets(currentUserId)
     ) { profile, accounts, txs, budgets ->
         CoreQuad(
             profile = profile ?: UserProfile(
@@ -370,10 +444,10 @@ class FinanceViewModel(
     }
 
     private val secondaryDataFlow = combine(
-        repository.observeGoals(currentUserId),
-        repository.observeDebts(currentUserId),
-        repository.observeRecurring(currentUserId),
-        repository.observeCustomCategories(currentUserId),
+        planningRepository.observeGoals(currentUserId),
+        planningRepository.observeDebts(currentUserId),
+        planningRepository.observeRecurring(currentUserId),
+        planningRepository.observeCustomCategories(currentUserId),
         _selectedMonthKey
     ) { goals, debts, recurring, categories, monthKey ->
         SecondaryQuint(goals, debts, recurring, categories, monthKey)
@@ -418,6 +492,14 @@ class FinanceViewModel(
         _selectedMonthKey.value = FormatUtils.currentMonthKey()
     }
 
+    /**
+     * Exposes Safe to Spend ("Saldo Seguro") for the whole liquid balance or a single account.
+     */
+    fun getSafeToSpendToday(accountId: String = ""): Long {
+        val current = (uiState.value as? UiState.Success)?.data ?: return 0L
+        return current.safeToSpendTodayCents(accountId = accountId.takeIf { it.isNotBlank() })
+    }
+
     private fun runMutation(
         successMessage: String? = null,
         haptic: Boolean = false,
@@ -442,36 +524,36 @@ class FinanceViewModel(
 
     // --- Profile ---
     fun toggleHideBalances(currentHidden: Boolean) = runMutation {
-        repository.updateProfile(currentUserId, hideBalances = !currentHidden)
+        profileRepository.updateProfile(currentUserId, hideBalances = !currentHidden)
     }
 
     fun updateCurrency(currency: CurrencyOption) = runMutation("Moneda actualizada a ${currency.code}") {
-        repository.updateProfile(currentUserId, currency = currency)
+        profileRepository.updateProfile(currentUserId, currency = currency)
     }
 
     fun updateThemeMode(mode: ThemeMode) = runMutation {
-        repository.updateProfile(currentUserId, themeMode = mode)
+        profileRepository.updateProfile(currentUserId, themeMode = mode)
     }
 
     fun updateDateFormat(pref: DateFormatPref) = runMutation("Formato de fecha actualizado") {
-        repository.updateProfile(currentUserId, dateFormat = pref)
+        profileRepository.updateProfile(currentUserId, dateFormat = pref)
     }
 
     fun updateFirstDay(pref: FirstDayPref) = runMutation("Primer día actualizado") {
-        repository.updateProfile(currentUserId, firstDayOfWeek = pref)
+        profileRepository.updateProfile(currentUserId, firstDayOfWeek = pref)
     }
 
     fun updateSavingsGoalPct(pct: Long) = runMutation("Meta de ahorro mensual: $pct%") {
-        repository.updateProfile(currentUserId, savingsGoalPct = pct)
+        profileRepository.updateProfile(currentUserId, savingsGoalPct = pct)
     }
 
     fun updateDisplayName(name: String) = runMutation("Nombre actualizado") {
-        repository.updateProfile(currentUserId, displayName = name)
+        profileRepository.updateProfile(currentUserId, displayName = name)
     }
 
     // --- Accounts ---
     fun createBasicAccounts() = runMutation("Cuentas básicas creadas", haptic = true) {
-        repository.createBasicAccounts(currentUserId)
+        accountRepository.createBasicAccounts(currentUserId)
     }
 
     fun saveAccount(
@@ -489,7 +571,7 @@ class FinanceViewModel(
         investmentKind: String?,
         linkedGoalId: String?
     ) = runMutation(if (accountId == null) "Cuenta creada" else "Cuenta actualizada", haptic = true) {
-        repository.saveAccount(
+        accountRepository.saveAccount(
             currentUserId, accountId, name, type, balanceCents, creditLimitCents,
             colorHex, iconKey, includedInNetWorth, referenceNumber, statementDay, paymentDueDay, investmentKind, linkedGoalId
         )
@@ -497,11 +579,11 @@ class FinanceViewModel(
 
     fun setAccountArchived(accountId: String, archived: Boolean) =
         runMutation(if (archived) "Cuenta archivada" else "Cuenta restaurada") {
-            repository.setAccountArchived(currentUserId, accountId, archived)
+            accountRepository.setAccountArchived(currentUserId, accountId, archived)
         }
 
-    fun deleteAccount(accountId: String) = runMutation("Cuenta eliminada") {
-        repository.deleteAccount(currentUserId, accountId)
+    fun deleteAccount(accountId: String) = runMutation("Cuenta archivada y eliminada") {
+        accountRepository.deleteAccount(currentUserId, accountId)
     }
 
     // --- Transactions ---
@@ -519,15 +601,16 @@ class FinanceViewModel(
         tags: List<String>,
         clientRequestId: String?
     ) = runMutation(if (existing == null) "Movimiento registrado" else "Movimiento actualizado", haptic = true) {
-        repository.saveTransaction(
+        val reqId = clientRequestId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        transactionRepository.saveTransaction(
             currentUserId, existing, type, amountCents, categoryKey, accountId, toAccountId,
-            note, dateMillis, feeCents, subcategory, tags, clientRequestId = clientRequestId
+            note, dateMillis, feeCents, subcategory, tags, clientRequestId = reqId
         )
     }
 
     fun softDeleteTransactionWithUndo(tx: TransactionRecord) {
         viewModelScope.launch {
-            val result = repository.softDeleteTransaction(currentUserId, tx)
+            val result = transactionRepository.softDeleteTransaction(currentUserId, tx)
             result.onSuccess {
                 _events.emit(FeedbackEvent.UndoDelete("Movimiento enviado a la papelera", tx))
             }.onFailure { err ->
@@ -537,16 +620,16 @@ class FinanceViewModel(
     }
 
     fun restoreTransaction(tx: TransactionRecord) = runMutation("Movimiento restaurado", haptic = true) {
-        repository.restoreTransaction(currentUserId, tx)
+        transactionRepository.restoreTransaction(currentUserId, tx)
     }
 
-    fun permanentlyDeleteTransaction(tx: TransactionRecord) = runMutation("Eliminado definitivamente") {
-        repository.permanentlyDeleteTransaction(currentUserId, tx)
+    fun permanentlyDeleteTransaction(tx: TransactionRecord) = runMutation("Archivado definitivamente") {
+        transactionRepository.permanentlyDeleteTransaction(currentUserId, tx)
     }
 
     fun importCsvRows(accountId: String, rows: List<ParsedCsvRow>) =
         runMutation("Se importaron ${rows.size} movimientos", haptic = true) {
-            repository.importTransactionsBatch(currentUserId, accountId, rows)
+            transactionRepository.importTransactionsBatch(currentUserId, accountId, rows)
         }
 
     // --- Budgets ---
@@ -558,16 +641,16 @@ class FinanceViewModel(
         alertThresholdPct: Long,
         rollover: Boolean
     ) = runMutation(if (budgetId == null) "Presupuesto creado" else "Presupuesto actualizado") {
-        repository.saveBudget(currentUserId, budgetId, categoryKey, monthlyLimitCents, monthKey, alertThresholdPct, rollover)
+        budgetRepository.saveBudget(currentUserId, budgetId, categoryKey, monthlyLimitCents, monthKey, alertThresholdPct, rollover)
     }
 
     fun transferBetweenBudgets(from: Budget, to: Budget, amountCents: Long) =
         runMutation("Fondos movidos entre sobres", haptic = true) {
-            repository.transferBetweenBudgets(currentUserId, from, to, amountCents)
+            budgetRepository.transferBetweenBudgets(currentUserId, from, to, amountCents)
         }
 
     fun deleteBudget(budgetId: String) = runMutation("Presupuesto eliminado") {
-        repository.deleteBudget(currentUserId, budgetId)
+        budgetRepository.deleteBudget(currentUserId, budgetId)
     }
 
     // --- Savings Goals ---
@@ -582,17 +665,22 @@ class FinanceViewModel(
         accountId: String?,
         priority: Long
     ) = runMutation(if (goalId == null) "Meta creada" else "Meta actualizada", haptic = true) {
-        repository.saveGoal(
+        planningRepository.saveGoal(
             currentUserId, goalId, name, targetAmountCents, currentAmountCents,
             targetDateMillis, colorHex, iconKey, accountId, priority
         )
     }
 
-    fun contributeToGoal(goal: SavingsGoal, amountCents: Long, sourceAccountId: String?) {
+    fun contributeToGoal(
+        goal: SavingsGoal,
+        amountCents: Long,
+        sourceAccountId: String?,
+        clientRequestId: String = UUID.randomUUID().toString()
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val res = repository.contributeToGoal(currentUserId, goal, amountCents, sourceAccountId)
+                val res = planningRepository.contributeToGoal(currentUserId, goal, amountCents, sourceAccountId, clientRequestId)
                 res.onSuccess {
                     val willComplete = goal.currentAmountCents < goal.targetAmountCents &&
                         (goal.currentAmountCents + amountCents) >= goal.targetAmountCents
@@ -611,7 +699,7 @@ class FinanceViewModel(
     }
 
     fun deleteGoal(goalId: String) = runMutation("Meta eliminada") {
-        repository.deleteGoal(currentUserId, goalId)
+        planningRepository.deleteGoal(currentUserId, goalId)
     }
 
     // --- Debts ---
@@ -627,19 +715,23 @@ class FinanceViewModel(
         dueDayOfMonth: Long,
         counterparty: String
     ) = runMutation(if (debtId == null) "Registro guardado" else "Registro actualizado") {
-        repository.saveDebt(
+        planningRepository.saveDebt(
             currentUserId, debtId, name, direction, totalAmountCents, remainingAmountCents,
             interestRatePct, interestType, minimumPaymentCents, dueDayOfMonth, counterparty
         )
     }
 
-    fun recordDebtPayment(debt: Debt, amountCents: Long, accountId: String?) =
-        runMutation("Abono registrado en ${debt.name}", haptic = true) {
-            repository.recordDebtPayment(currentUserId, debt, amountCents, accountId)
-        }
+    fun recordDebtPayment(
+        debt: Debt,
+        amountCents: Long,
+        accountId: String?,
+        clientRequestId: String = UUID.randomUUID().toString()
+    ) = runMutation("Abono registrado en ${debt.name}", haptic = true) {
+        planningRepository.recordDebtPayment(currentUserId, debt, amountCents, accountId, clientRequestId)
+    }
 
     fun deleteDebt(debtId: String) = runMutation("Deuda eliminada") {
-        repository.deleteDebt(currentUserId, debtId)
+        planningRepository.deleteDebt(currentUserId, debtId)
     }
 
     // --- Recurring ---
@@ -655,21 +747,24 @@ class FinanceViewModel(
         active: Boolean,
         unused: Boolean = false
     ) = runMutation(if (recurringId == null) "Recurrente creado" else "Recurrente actualizado") {
-        repository.saveRecurring(currentUserId, recurringId, title, type, amountCents, categoryKey, accountId, frequency, nextDueMillis, active, unused)
+        planningRepository.saveRecurring(currentUserId, recurringId, title, type, amountCents, categoryKey, accountId, frequency, nextDueMillis, active, unused)
     }
 
     fun toggleRecurringUnused(bill: RecurringBill) = runMutation(
         if (!bill.unused) "Marcada como sin usar" else "Marcada en uso"
     ) {
-        repository.toggleRecurringUnused(currentUserId, bill)
+        planningRepository.toggleRecurringUnused(currentUserId, bill)
     }
 
-    fun payRecurring(bill: RecurringBill) = runMutation("Pago registrado: ${bill.title}", haptic = true) {
-        repository.payRecurring(currentUserId, bill)
+    fun payRecurring(
+        bill: RecurringBill,
+        clientRequestId: String = UUID.randomUUID().toString()
+    ) = runMutation("Pago registrado: ${bill.title}", haptic = true) {
+        planningRepository.payRecurring(currentUserId, bill, clientRequestId)
     }
 
     fun deleteRecurring(recurringId: String) = runMutation("Recurrente eliminado") {
-        repository.deleteRecurring(currentUserId, recurringId)
+        planningRepository.deleteRecurring(currentUserId, recurringId)
     }
 
     // --- Custom Categories ---
@@ -681,16 +776,16 @@ class FinanceViewModel(
         iconKey: String,
         subcategories: List<String>
     ) = runMutation(if (categoryId == null) "Categoría creada" else "Categoría actualizada") {
-        repository.saveCustomCategory(currentUserId, categoryId, name, type, colorHex, iconKey, subcategories)
+        planningRepository.saveCustomCategory(currentUserId, categoryId, name, type, colorHex, iconKey, subcategories)
     }
 
     fun deleteCustomCategory(categoryId: String) = runMutation("Categoría eliminada") {
-        repository.deleteCustomCategory(currentUserId, categoryId)
+        planningRepository.deleteCustomCategory(currentUserId, categoryId)
     }
 
     // --- Data Privacy ---
-    fun deleteAllUserData() = runMutation("Todos los datos han sido eliminados") {
-        repository.deleteAllUserData(currentUserId)
+    fun deleteAllUserData() = runMutation("Cuenta y registros desactivados permanentemente") {
+        profileRepository.deleteAllUserData(currentUserId)
     }
 
     private data class CoreQuad(

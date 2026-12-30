@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Settings
@@ -91,12 +92,14 @@ fun OverviewScreen(
     onNavigateToTransactions: () -> Unit,
     onNavigateToAccounts: () -> Unit,
     onNavigateToPlan: () -> Unit,
+    onNavigateToCalendar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val firstName = data.profile.displayName.substringBefore(" ").ifBlank { "Bienvenido" }
     val semantics = CaudalThemeExtras.colors
     val recentTransactions = data.activeTransactions.take(5)
-    val upcomingBills = data.activeRecurringUpcoming.take(3)
+    val upcoming7Days = data.upcomingSevenDaysRecurring()
+    val safeToSpend = data.safeToSpendTodayCents()
     val topInsight = data.buildInsights().firstOrNull()
 
     LazyColumn(
@@ -141,16 +144,18 @@ fun OverviewScreen(
             }
         }
 
-        // Hero Net Worth Card
+        // Command Center Hero: Safe to Spend ("Saldo Seguro") primary, Net Worth secondary
         item {
             NetWorthHeroCard(
+                safeToSpendCents = safeToSpend,
                 netWorthCents = data.netWorthCents,
                 assetsCents = data.totalAssetsCents,
                 liabilitiesCents = data.totalLiabilitiesCents,
                 monthNetCents = data.monthNetCents,
                 currencySymbol = data.currencySymbol,
                 hideBalances = data.hideBalances,
-                onToggleHide = onToggleHideBalances
+                onToggleHide = onToggleHideBalances,
+                onOpenCalendar = onNavigateToCalendar
             )
         }
 
@@ -377,49 +382,98 @@ fun OverviewScreen(
             }
         }
 
-        // Upcoming recurring bills
-        if (upcomingBills.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = "Próximos vencimientos",
-                        actionLabel = "Gestionar",
-                        onActionClick = onNavigateToPlan
-                    )
-                    EditorialCard {
-                        Column {
-                            upcomingBills.forEachIndexed { idx, bill ->
-                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                val overdue = bill.nextDueMillis < System.currentTimeMillis()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+        // Horizontal 7-Day Upcoming Payments Timeline
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(
+                    title = "Próximos 7 días",
+                    actionLabel = "Ver calendario",
+                    onActionClick = onNavigateToCalendar
+                )
+                if (upcoming7Days.isEmpty()) {
+                    EditorialCard(onClick = onNavigateToCalendar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CategoryBadge(
+                                icon = Icons.Rounded.CalendarMonth,
+                                tint = MaterialTheme.colorScheme.primary,
+                                size = 40.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sin vencimientos en los próximos 7 días",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Explora tu proyección mensual en el calendario de flujo.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(upcoming7Days, key = { "${it.second.id}_${it.first}" }) { (dueMillis, bill) ->
+                            val isIncome = bill.transactionType == TransactionType.INCOME
+                            val accent = if (isIncome) semantics.income else semantics.expense
+                            val overdue = dueMillis < System.currentTimeMillis()
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (overdue) semantics.expense.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .width(164.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onPayRecurring(bill) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    CategoryBadge(
-                                        icon = Icons.Rounded.EventRepeat,
-                                        tint = if (overdue) semantics.expense else semantics.gold,
-                                        size = 40.dp
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        StatusPill(
+                                            text = if (overdue) "Vencido" else FormatUtils.formatShortDate(dueMillis),
+                                            containerColor = if (overdue) semantics.expenseContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = if (overdue) semantics.expense else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.EventRepeat,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = bill.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = bill.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${FormatUtils.formatShortDate(bill.nextDueMillis)} · ${FormatUtils.formatMoney(bill.amountCents, data.currencySymbol, data.hideBalances)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (overdue) semantics.expense else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    TextButton(onClick = { onPayRecurring(bill) }) {
-                                        Text("Registrar")
-                                    }
+                                    Text(
+                                        text = FormatUtils.formatMoney(bill.amountCents, data.currencySymbol, data.hideBalances, showSign = true),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -439,9 +493,9 @@ fun OverviewScreen(
                 EditorialCard {
                     if (recentTransactions.isEmpty()) {
                         EmptyStatePanel(
-                            title = "Aún no hay movimientos",
-                            message = "Registra tu primer gasto o ingreso para comenzar a visualizar tu flujo real.",
-                            actionLabel = "Registrar movimiento",
+                            title = "¡Registra tu primer gasto en 10 segundos!",
+                            message = "Usa el botón inferior con nuestro teclado rápido de 3 toques y descubre tu saldo seguro real.",
+                            actionLabel = "Registrar primer gasto",
                             onAction = { onQuickAddTransaction(TransactionType.EXPENSE) }
                         )
                     } else {
@@ -473,13 +527,15 @@ fun OverviewScreen(
 
 @Composable
 private fun NetWorthHeroCard(
+    safeToSpendCents: Long,
     netWorthCents: Long,
     assetsCents: Long,
     liabilitiesCents: Long,
     monthNetCents: Long,
     currencySymbol: String,
     hideBalances: Boolean,
-    onToggleHide: () -> Unit
+    onToggleHide: () -> Unit,
+    onOpenCalendar: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -491,7 +547,6 @@ private fun NetWorthHeroCard(
                 )
             )
     ) {
-        // Subtle editorial wave lines
         Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
@@ -504,7 +559,7 @@ private fun NetWorthHeroCard(
                 cubicTo(w * 0.78f, h * 0.5f, w * 0.9f, h * 0.92f, w * 1.08f, h * 0.32f)
             }
             drawPath(path1, color = HeroGoldAccent.copy(alpha = 0.22f), style = Stroke(width = 2.dp.toPx()))
-            drawPath(path2, color = HeroMintHighlight.copy(alpha = 0.14f), style = Stroke(width = 1.5.dp.toPx()))
+            drawPath(path2, color = HeroMintHighlight.copy(alpha = 0.16f), style = Stroke(width = 1.5.dp.toPx()))
         }
 
         Column(modifier = Modifier.padding(20.dp)) {
@@ -514,24 +569,36 @@ private fun NetWorthHeroCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Patrimonio neto",
+                    text = "Saldo seguro hoy",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.82f)
+                    color = HeroMintHighlight
                 )
-                IconButton(
-                    onClick = onToggleHide,
-                    modifier = Modifier.testTag("toggle_balance_visibility")
-                ) {
-                    Icon(
-                        imageVector = if (hideBalances) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = stringResource(R.string.cd_toggle_visibility),
-                        tint = Color.White.copy(alpha = 0.88f)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenCalendar,
+                        modifier = Modifier.testTag("hero_open_calendar")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = "Calendario de flujo",
+                            tint = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleHide,
+                        modifier = Modifier.testTag("toggle_balance_visibility")
+                    ) {
+                        Icon(
+                            imageVector = if (hideBalances) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = stringResource(R.string.cd_toggle_visibility),
+                            tint = Color.White.copy(alpha = 0.88f)
+                        )
+                    }
                 }
             }
 
             Text(
-                text = FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances),
+                text = FormatUtils.formatMoney(safeToSpendCents, currencySymbol, hidden = hideBalances),
                 style = MaterialTheme.typography.displayLarge,
                 color = Color.White,
                 maxLines = 1,
@@ -541,19 +608,35 @@ private fun NetWorthHeroCard(
 
             Spacer(Modifier.height(6.dp))
 
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.14f)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Este mes: ${FormatUtils.formatMoney(monthNetCents, currencySymbol, hidden = hideBalances, showSign = true)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (monthNetCents >= 0) HeroMintHighlight else Color(0xFFFFB4AC),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "Patrimonio: ${FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.10f)
+                ) {
+                    Text(
+                        text = FormatUtils.formatMoney(monthNetCents, currencySymbol, hidden = hideBalances, showSign = true),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (monthNetCents >= 0) HeroMintHighlight else Color(0xFFFCA5A5),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

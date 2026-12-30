@@ -16,11 +16,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -570,6 +572,23 @@ private fun DebtCard(
             debt.interestRatePct
         )
     } else null
+    val estPayoffDateMillis = if (!settled && debt.minimumPaymentCents > 0L) {
+        FinanceCalculations.estimatePayoffDateMillis(
+            debt.remainingAmountCents,
+            debt.minimumPaymentCents,
+            debt.interestRatePct
+        )
+    } else null
+    val monthlyInterestCents = FinanceCalculations.monthlyInterestCents(
+        debt.remainingAmountCents,
+        debt.interestRatePct
+    )
+    val insufficientPayment = !settled && debt.minimumPaymentCents > 0L &&
+        !FinanceCalculations.isPaymentCoveringMonthlyInterest(
+            debt.remainingAmountCents,
+            debt.minimumPaymentCents,
+            debt.interestRatePct
+        )
 
     EditorialCard(onClick = onEdit) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -626,11 +645,37 @@ private fun DebtCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (estMonths != null) {
+                    if (estMonths != null && estPayoffDateMillis != null) {
                         Text(
-                            text = "≈ $estMonths meses restantes",
+                            text = "Libre: ${FormatUtils.formatShortDate(estPayoffDateMillis)} (≈ $estMonths m)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            if (insufficientPayment) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = semantics.expenseContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Alerta de interés",
+                            tint = semantics.expense
+                        )
+                        Text(
+                            text = "El pago mensual (${FormatUtils.formatMoney(debt.minimumPaymentCents, currencySymbol, hideBalances)}) no cubre el interés mensual (${FormatUtils.formatMoney(monthlyInterestCents, currencySymbol, hideBalances)}).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantics.expense,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

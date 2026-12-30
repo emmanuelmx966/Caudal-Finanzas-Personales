@@ -751,16 +751,21 @@ fun ProfileSettingsSheet(
     var savingsPct by remember(profile.savingsGoalPct) { mutableFloatStateOf(profile.savingsGoalPct.toFloat()) }
     var confirmWipeStep1 by remember { mutableStateOf(false) }
     var confirmWipeStep2 by remember { mutableStateOf(false) }
+    var wipeConfirmationText by remember { mutableStateOf("") }
 
     if (confirmWipeStep1) {
         AlertDialog(
             onDismissRequest = { confirmWipeStep1 = false },
-            title = { Text("¿Eliminar todos tus datos?") },
-            text = { Text("Se borrarán tus cuentas, movimientos, presupuestos, metas, deudas, recurrentes y categorías personalizadas.") },
+            title = { Text("Derecho al olvido (GDPR / CCPA)") },
+            text = { Text("Esta acción eliminará tu perfil y desactivará permanentemente tus cuentas, movimientos, presupuestos, metas, deudas, recurrentes y categorías.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = { confirmWipeStep1 = false; confirmWipeStep2 = true }
+                    onClick = {
+                        confirmWipeStep1 = false
+                        wipeConfirmationText = ""
+                        confirmWipeStep2 = true
+                    }
                 ) { Text("Continuar") }
             },
             dismissButton = { TextButton(onClick = { confirmWipeStep1 = false }) { Text("Cancelar") } }
@@ -768,20 +773,35 @@ fun ProfileSettingsSheet(
     }
 
     if (confirmWipeStep2) {
+        val unlocked = wipeConfirmationText.trim() == "ELIMINAR"
         AlertDialog(
             onDismissRequest = { confirmWipeStep2 = false },
             title = { Text("Confirmación definitiva") },
-            text = { Text("Esta acción no se puede deshacer. Te recomendamos exportar un respaldo JSON antes de continuar.") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Para confirmar, escribe exactamente ELIMINAR. Te recomendamos exportar un respaldo JSON o CSV antes.")
+                    OutlinedTextField(
+                        value = wipeConfirmationText,
+                        onValueChange = { wipeConfirmationText = it },
+                        label = { Text("Escribe ELIMINAR") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("nuclear_confirm_input")
+                    )
+                }
+            },
             confirmButton = {
                 Button(
+                    enabled = unlocked,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         confirmWipeStep2 = false
+                        wipeConfirmationText = ""
                         onDeleteAllData()
                         onDismiss()
                     },
                     modifier = Modifier.testTag("confirm_wipe_final_btn")
-                ) { Text("Borrar todo") }
+                ) { Text("Eliminar definitivamente") }
             },
             dismissButton = { TextButton(onClick = { confirmWipeStep2 = false }) { Text("Cancelar") } }
         )
@@ -1000,11 +1020,11 @@ fun ProfileSettingsSheet(
                 onClick = { confirmWipeStep1 = true },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_all_data_btn")
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("delete_all_data_btn")
             ) {
                 Icon(Icons.Rounded.DeleteForever, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Eliminar todos mis datos")
+                Text("Eliminar mi cuenta y todos los datos permanentemente", maxLines = 2)
             }
 
             Button(

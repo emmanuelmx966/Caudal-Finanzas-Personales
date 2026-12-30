@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -24,7 +25,8 @@ data class ParsedCsvRow(
     val amountCents: Long,
     val note: String,
     val tags: List<String>,
-    val isDuplicate: Boolean
+    val isDuplicate: Boolean,
+    val idempotencyKey: String = ""
 )
 
 object ExportImportUtils {
@@ -57,8 +59,19 @@ object ExportImportUtils {
         transactions: List<TransactionRecord> = data.activeTransactions
     ): Result<Unit> = runCatching {
         val file = File(exportsDir(context), "caudal_movimientos_${isoDate.format(Date())}.csv")
+        file.writeText(buildCsvString(data, transactions), Charsets.UTF_8)
+        shareFile(context, file, "text/csv", "Exportar CSV de movimientos")
+    }
+
+    /**
+     * Pure JVM-testable CSV builder containing the mandatory `idempotency_key` column.
+     */
+    fun buildCsvString(
+        data: FinanceDashboardData,
+        transactions: List<TransactionRecord>
+    ): String {
         val sb = StringBuilder()
-        sb.appendLine("Fecha,Tipo,Categoría,Cuenta,Monto,Nota,Etiquetas")
+        sb.appendLine("Fecha,Tipo,Categoría,Cuenta,Monto,Nota,Etiquetas,idempotency_key")
         transactions.forEach { tx ->
             val dateStr = isoDate.format(Date(tx.dateMillis))
             val typeStr = tx.transactionType.label
@@ -67,10 +80,10 @@ object ExportImportUtils {
             val amountStr = String.format(Locale.US, "%.2f", tx.amountCents / 100.0)
             val noteStr = csvEscape(tx.note)
             val tagsStr = csvEscape(tx.tags.joinToString(";"))
-            sb.appendLine("$dateStr,$typeStr,$catStr,$accStr,$amountStr,$noteStr,$tagsStr")
+            val idempKey = csvEscape(tx.clientRequestId?.takeIf { it.isNotBlank() } ?: tx.id)
+            sb.appendLine("$dateStr,$typeStr,$catStr,$accStr,$amountStr,$noteStr,$tagsStr,$idempKey")
         }
-        file.writeText(sb.toString(), Charsets.UTF_8)
-        shareFile(context, file, "text/csv", "Exportar CSV de movimientos")
+        return sb.toString()
     }
 
     fun exportExecutivePdf(
@@ -82,125 +95,224 @@ object ExportImportUtils {
         val page = doc.startPage(pageInfo)
         val canvas = page.canvas
 
+        val emeraldDark = Color.parseColor("#047857")
+        val emeraldBright = Color.parseColor("#10B981")
+        val slateDark = Color.parseColor("#0F172A")
+        val slateMuted = Color.parseColor("#334155")
+        val coral = Color.parseColor("#B91C1C")
+        val surfaceTint = Color.parseColor("#F1F5F9")
+        val dividerColor = Color.parseColor("#CBD5E1")
+
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B422D")
+            color = slateDark
             textSize = 24f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
         val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#56635D")
-            textSize = 11f
+            color = slateMuted
+            textSize = 10.5f
         }
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B422D")
-            textSize = 14f
+            color = slateDark
+            textSize = 13.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#17201C")
-            textSize = 11.5f
+            color = slateDark
+            textSize = 10.5f
         }
-        val accentBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B422D")
+        val amountPosPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = emeraldDark
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
         }
-        val lightBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F2F0EA")
+        val amountNegPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = coral
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
         }
         val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 12f
+            textSize = 11f
         }
         val whiteBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 22f
+            textSize = 23f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
+        val heroBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F2922")
+        }
+        val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = surfaceTint
+        }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = dividerColor
+            strokeWidth = 1f
+        }
         val watermarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#9BA6A1")
+            color = Color.parseColor("#64748B")
             textSize = 9.5f
             textAlign = Paint.Align.CENTER
         }
 
-        // Top band
-        canvas.drawText("Caudal", 40f, 56f, titlePaint)
+        // Vector Caudal Logo Mark (rounded badge + twin wave arcs)
+        val logoBadge = RectF(40f, 32f, 78f, 70f)
+        canvas.drawRoundRect(logoBadge, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = emeraldDark })
+        val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val wave1 = Path().apply {
+            moveTo(48f, 49f)
+            quadTo(54f, 41f, 59f, 49f)
+            quadTo(64f, 57f, 70f, 49f)
+        }
+        val wave2 = Path().apply {
+            moveTo(48f, 57f)
+            quadTo(54f, 49f, 59f, 57f)
+            quadTo(64f, 65f, 70f, 57f)
+        }
+        canvas.drawPath(wave1, wavePaint)
+        canvas.drawPath(wave2, wavePaint)
+
+        canvas.drawText("Caudal", 88f, 55f, titlePaint)
         canvas.drawText(
             "Reporte Financiero Ejecutivo · ${FormatUtils.formatMonthLabel(data.selectedMonthKey)}",
-            40f,
-            76f,
+            88f,
+            72f,
             subtitlePaint
         )
         canvas.drawText(
-            "Usuario: ${data.profile.displayName}   |   Generado: ${isoDate.format(Date())}",
+            "Titular: ${data.profile.displayName}   |   Generado: ${isoDate.format(Date())}",
             40f,
-            94f,
+            96f,
             subtitlePaint
         )
 
-        // Hero Net Worth Box
-        val heroRect = RectF(40f, 114f, 555f, 206f)
-        canvas.drawRoundRect(heroRect, 14f, 14f, accentBg)
-        canvas.drawText("Patrimonio neto", 60f, 140f, whitePaint)
+        // Hero Safe-to-Spend & Net Worth Card
+        val heroRect = RectF(40f, 110f, 555f, 206f)
+        canvas.drawRoundRect(heroRect, 14f, 14f, heroBg)
+        canvas.drawText("Saldo seguro disponible hoy", 60f, 134f, whitePaint)
         canvas.drawText(
-            FormatUtils.formatMoney(data.netWorthCents, data.currencySymbol),
+            FormatUtils.formatMoney(data.safeToSpendTodayCents(), data.currencySymbol),
             60f,
-            172f,
+            168f,
             whiteBigPaint
         )
         canvas.drawText(
-            "Activos: ${FormatUtils.formatMoney(data.totalAssetsCents, data.currencySymbol)}     Deudas: ${FormatUtils.formatMoney(data.totalLiabilitiesCents, data.currencySymbol)}",
+            "Patrimonio neto: ${FormatUtils.formatMoney(data.netWorthCents, data.currencySymbol)}    •    Activos: ${FormatUtils.formatMoney(data.totalAssetsCents, data.currencySymbol)}    •    Deudas: ${FormatUtils.formatMoney(data.totalLiabilitiesCents, data.currencySymbol)}",
             60f,
-            192f,
-            whitePaint
+            191f,
+            Paint(whitePaint).apply { textSize = 9.5f; color = Color.parseColor("#D1FAE5") }
         )
 
         // Monthly KPI Strip
-        val kpiRect = RectF(40f, 224f, 555f, 294f)
-        canvas.drawRoundRect(kpiRect, 12f, 12f, lightBg)
-        canvas.drawText("Ingresos del mes", 58f, 248f, subtitlePaint)
-        canvas.drawText(FormatUtils.formatMoney(data.monthIncomeCents, data.currencySymbol), 58f, 272f, headerPaint)
-        canvas.drawText("Gastos del mes", 220f, 248f, subtitlePaint)
-        canvas.drawText(FormatUtils.formatMoney(data.monthExpenseCents, data.currencySymbol), 220f, 272f, headerPaint)
-        canvas.drawText("Tasa de ahorro", 390f, 248f, subtitlePaint)
-        canvas.drawText("${data.monthSavingsRatePct}%", 390f, 272f, headerPaint)
+        val kpiRect = RectF(40f, 222f, 555f, 286f)
+        canvas.drawRoundRect(kpiRect, 12f, 12f, cardBg)
+        canvas.drawText("Ingresos del mes", 58f, 244f, subtitlePaint)
+        canvas.drawText(FormatUtils.formatMoney(data.monthIncomeCents, data.currencySymbol), 58f, 268f, headerPaint)
+        canvas.drawText("Gastos del mes", 225f, 244f, subtitlePaint)
+        canvas.drawText(FormatUtils.formatMoney(data.monthExpenseCents, data.currencySymbol), 225f, 268f, headerPaint)
+        canvas.drawText("Tasa de ahorro", 405f, 244f, subtitlePaint)
+        canvas.drawText("${data.monthSavingsRatePct}%", 405f, 268f, headerPaint)
 
-        // Top expense categories bar list
-        var y = 330f
-        canvas.drawText("Principales categorías de gasto", 40f, y, headerPaint)
-        y += 22f
-        val topExpenses = data.breakdownForMonths(TransactionType.EXPENSE, setOf(data.selectedMonthKey)).take(8)
+        // Donut / Ring Chart of Expenses
+        val chartSectionY = 318f
+        canvas.drawText("Distribución de gastos (gráfico de anillo)", 40f, chartSectionY, headerPaint)
+        val topExpenses = data.breakdownForMonths(TransactionType.EXPENSE, setOf(data.selectedMonthKey)).take(6)
+        val donutColors = listOf(
+            emeraldBright,
+            Color.parseColor("#334155"),
+            Color.parseColor("#F59E0B"),
+            Color.parseColor("#3B82F6"),
+            Color.parseColor("#F87171"),
+            Color.parseColor("#8B5CF6")
+        )
+
         if (topExpenses.isEmpty()) {
-            canvas.drawText("Sin gastos registrados en este periodo.", 40f, y, bodyPaint)
-            y += 22f
+            canvas.drawText("Sin gastos registrados en este periodo.", 40f, chartSectionY + 26f, bodyPaint)
         } else {
-            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#148259") }
-            topExpenses.forEach { item ->
-                canvas.drawText(item.label, 40f, y, bodyPaint)
+            val ringBounds = RectF(58f, chartSectionY + 20f, 198f, chartSectionY + 160f)
+            val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 26f
+                strokeCap = Paint.Cap.BUTT
+            }
+            var startAngle = -90f
+            topExpenses.forEachIndexed { idx, item ->
+                val sweep = (item.percentage / 100f * 360f).coerceAtLeast(2f)
+                arcPaint.color = donutColors[idx % donutColors.size]
+                canvas.drawArc(ringBounds, startAngle, sweep - 1.5f, false, arcPaint)
+                startAngle += sweep
+            }
+            // Center total
+            val centerLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = slateMuted
+                textSize = 9f
+                textAlign = Paint.Align.CENTER
+            }
+            val centerValue = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = slateDark
+                textSize = 11.5f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Total gastos", ringBounds.centerX(), ringBounds.centerY() - 5f, centerLabel)
+            canvas.drawText(
+                FormatUtils.formatMoney(data.monthExpenseCents, data.currencySymbol),
+                ringBounds.centerX(),
+                ringBounds.centerY() + 11f,
+                centerValue
+            )
+
+            // Legend beside donut
+            var ly = chartSectionY + 34f
+            topExpenses.forEachIndexed { idx, item ->
+                val swatch = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = donutColors[idx % donutColors.size] }
+                canvas.drawRoundRect(RectF(230f, ly - 9f, 242f, ly + 3f), 3f, 3f, swatch)
+                canvas.drawText(item.label, 250f, ly + 1f, bodyPaint)
                 canvas.drawText(
                     "${FormatUtils.formatMoney(item.totalCents, data.currencySymbol)} (${String.format(Locale.US, "%.1f%%", item.percentage)})",
-                    380f,
-                    y,
-                    bodyPaint
+                    545f,
+                    ly + 1f,
+                    Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
                 )
-                val maxBarW = 140f
-                val barW = (item.percentage / 100f * maxBarW).coerceIn(4f, maxBarW)
-                canvas.drawRoundRect(RectF(220f, y - 9f, 220f + maxBarW, y - 1f), 4f, 4f, lightBg)
-                canvas.drawRoundRect(RectF(220f, y - 9f, 220f + barW, y - 1f), 4f, 4f, barPaint)
-                y += 24f
+                ly += 24f
             }
         }
 
-        // Accounts summary
-        y += 20f
-        canvas.drawText("Resumen de cuentas activas", 40f, y, headerPaint)
-        y += 22f
+        // Summary table of active accounts
+        var tableY = 528f
+        canvas.drawText("Resumen de cuentas activas", 40f, tableY, headerPaint)
+        tableY += 12f
+        canvas.drawRoundRect(RectF(40f, tableY, 555f, tableY + 24f), 6f, 6f, cardBg)
+        canvas.drawText("Cuenta", 52f, tableY + 16f, Paint(subtitlePaint).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) })
+        canvas.drawText("Tipo", 290f, tableY + 16f, Paint(subtitlePaint).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) })
+        canvas.drawText("Saldo", 543f, tableY + 16f, Paint(subtitlePaint).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); textAlign = Paint.Align.RIGHT })
+        tableY += 42f
+
         data.activeAccounts.take(8).forEach { acc ->
-            canvas.drawText("${acc.name} (${acc.accountType.label})", 40f, y, bodyPaint)
-            canvas.drawText(FormatUtils.formatMoney(acc.balanceCents, data.currencySymbol), 410f, y, bodyPaint)
-            y += 20f
+            canvas.drawText(acc.name, 52f, tableY, bodyPaint)
+            canvas.drawText(acc.accountType.label, 290f, tableY, subtitlePaint)
+            val valPaint = if (acc.balanceCents >= 0L) amountPosPaint else amountNegPaint
+            canvas.drawText(FormatUtils.formatMoney(acc.balanceCents, data.currencySymbol), 543f, tableY, valPaint)
+            canvas.drawLine(40f, tableY + 8f, 555f, tableY + 8f, linePaint)
+            tableY += 26f
         }
 
-        // Footer watermark
-        canvas.drawText("Confidencial - Generado por Caudal", 297.5f, 814f, watermarkPaint)
+        // Exact required local confidentiality watermark
+        canvas.drawLine(40f, 796f, 555f, 796f, linePaint)
+        canvas.drawText(
+            "Documento confidencial generado localmente por Caudal",
+            297.5f,
+            816f,
+            watermarkPaint
+        )
         doc.finishPage(page)
 
         val file = File(exportsDir(context), "caudal_reporte_${data.selectedMonthKey}.pdf")
@@ -247,6 +359,7 @@ object ExportImportUtils {
                         put("dateMillis", t.dateMillis)
                         put("tags", JSONArray(t.tags))
                         put("deleted", t.deleted)
+                        put("idempotency_key", t.clientRequestId?.takeIf { it.isNotBlank() } ?: t.id)
                     })
                 }
             })
@@ -286,6 +399,10 @@ object ExportImportUtils {
         shareFile(context, file, "application/json", "Exportar backup JSON")
     }
 
+    /**
+     * Parses CSV rows with 100% deterministic duplicate detection via `idempotency_key`
+     * when present (matching existing `clientRequestId` or document `id`).
+     */
     fun parseCsvForImport(
         csvContent: String,
         existingTransactions: List<TransactionRecord>
@@ -296,7 +413,22 @@ object ExportImportUtils {
             .toList()
         if (lines.isEmpty()) return emptyList()
 
-        val startIdx = if (lines.first().lowercase().contains("fecha") || lines.first().lowercase().contains("date")) 1 else 0
+        val firstCols = splitCsvLine(lines.first()).map { it.trim().lowercase() }
+        val hasHeader = firstCols.any { it.contains("fecha") || it.contains("date") }
+        val startIdx = if (hasHeader) 1 else 0
+        val idempColIndex = if (hasHeader) {
+            firstCols.indexOfFirst { it == "idempotency_key" || it == "client_request_id" }
+        } else {
+            7
+        }
+
+        val existingKeys = existingTransactions.flatMap { tx ->
+            buildList {
+                if (tx.id.isNotBlank()) add(tx.id.trim())
+                tx.clientRequestId?.takeIf { it.isNotBlank() }?.let { add(it.trim()) }
+            }
+        }.toSet()
+
         val existingSignatures = existingTransactions.map {
             "${isoDate.format(Date(it.dateMillis))}|${it.amountCents}|${it.note.trim().lowercase()}"
         }.toSet()
@@ -322,7 +454,15 @@ object ExportImportUtils {
             if (amountCents <= 0L) return@mapNotNull null
             val note = cols.getOrNull(5)?.trim().orEmpty().take(200)
             val tags = cols.getOrNull(6)?.split(";")?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(10) ?: emptyList()
-            val sig = "${isoDate.format(Date(dateMillis))}|$amountCents|${note.lowercase()}"
+            val idempKey = if (idempColIndex >= 0) cols.getOrNull(idempColIndex)?.trim().orEmpty() else ""
+
+            val isDup = if (idempKey.isNotEmpty()) {
+                idempKey in existingKeys
+            } else {
+                val sig = "${isoDate.format(Date(dateMillis))}|$amountCents|${note.lowercase()}"
+                sig in existingSignatures
+            }
+
             ParsedCsvRow(
                 dateMillis = dateMillis,
                 type = type,
@@ -330,7 +470,8 @@ object ExportImportUtils {
                 amountCents = amountCents,
                 note = note,
                 tags = tags,
-                isDuplicate = sig in existingSignatures
+                isDuplicate = isDup,
+                idempotencyKey = idempKey
             )
         }
     }
