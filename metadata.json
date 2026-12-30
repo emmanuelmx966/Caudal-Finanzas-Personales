@@ -1,0 +1,6 @@
+{
+  "name": "Caudal",
+  "description": "Aplicación completa de gestión de finanzas personales: cuentas, movimientos, presupuestos, metas de ahorro, deudas y análisis en la nube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

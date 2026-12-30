@@ -1,0 +1,44 @@
+<resources>
+    <string name="app_name">Caudal</string>
+    <string name="tagline">Tus finanzas personales, con claridad y calma</string>
+
+    <!-- Navegación -->
+    <string name="nav_overview">Inicio</string>
+    <string name="nav_transactions">Movimientos</string>
+    <string name="nav_plan">Plan</string>
+    <string name="nav_accounts">Cuentas</string>
+    <string name="nav_analytics">Análisis</string>
+
+    <!-- Autenticación -->
+    <string name="auth_title">Caudal</string>
+    <string name="auth_headline">Control total de tu patrimonio personal</string>
+    <string name="auth_subtitle">Registra cuentas, movimientos, presupuestos, metas y deudas en un solo lugar, sincronizados con tu cuenta de Google.</string>
+    <string name="auth_sign_in_google">Continuar con Google</string>
+    <string name="auth_feature_accounts">Multi-cuenta</string>
+    <string name="auth_feature_budgets">Presupuestos</string>
+    <string name="auth_feature_goals">Metas y deudas</string>
+    <string name="auth_feature_analytics">Análisis visual</string>
+
+    <!-- Acciones comunes -->
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_add">Agregar</string>
+    <string name="action_share_report">Compartir reporte</string>
+    <string name="action_sign_out">Cerrar sesión</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_register_payment">Registrar pago</string>
+    <string name="action_contribute">Aportar</string>
+    <string name="action_pay_debt">Registrar abono</string>
+    <string name="action_create_basic_accounts">Crear cuentas básicas</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_toggle_visibility">Mostrar u ocultar saldos</string>
+    <string name="cd_profile_settings">Abrir perfil y preferencias</string>
+    <string name="cd_previous_month">Mes anterior</string>
+    <string name="cd_next_month">Mes siguiente</string>
+    <string name="cd_add_transaction">Nuevo movimiento</string>
+    <string name="cd_welcome_illustration">Ilustración editorial de flujo financiero</string>
+    <string name="cd_empty_illustration">Cuaderno de planificación financiera vacío</string>
+</resources>
