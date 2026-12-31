@@ -1,5 +1,10 @@
 package com.caudal.emmanuelmx.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,7 +33,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -40,8 +44,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +57,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,15 +70,19 @@ import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.RecurringBill
 import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
+import com.caudal.emmanuelmx.domain.InsightSeverity
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
 import com.caudal.emmanuelmx.ui.components.AnimatedLinearMeter
 import com.caudal.emmanuelmx.ui.components.CategoryBadge
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
+import com.caudal.emmanuelmx.ui.components.CaudalStaggeredSection
 import com.caudal.emmanuelmx.ui.components.EditorialCard
 import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
 import com.caudal.emmanuelmx.ui.components.SectionHeader
 import com.caudal.emmanuelmx.ui.components.StatusPill
 import com.caudal.emmanuelmx.ui.components.TransactionRow
+import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
+import com.caudal.emmanuelmx.ui.components.rememberReducedMotionEnabled
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
 import com.caudal.emmanuelmx.ui.theme.HeroEmeraldDeep
 import com.caudal.emmanuelmx.ui.theme.HeroEmeraldMid
@@ -94,14 +106,19 @@ fun OverviewScreen(
     onNavigateToAccounts: () -> Unit,
     onNavigateToPlan: () -> Unit,
     onNavigateToCalendar: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    languageTag: String = "es",
+    onNavigateToAnalytics: () -> Unit = {}
 ) {
-    val firstName = data.profile.displayName.substringBefore(" ").ifBlank { "Bienvenido" }
+    val welcomeFallback = stringResource(R.string.overview_welcome_fallback)
+    val firstName = data.profile.displayName.substringBefore(" ").ifBlank { welcomeFallback }
     val semantics = CaudalThemeExtras.colors
+    val haptics = rememberCaudalHaptics()
+    val reducedMotion = rememberReducedMotionEnabled()
     val recentTransactions = data.activeTransactions.take(5)
     val upcoming7Days = data.upcomingSevenDaysRecurring()
     val safeToSpend = data.safeToSpendTodayCents()
-    val topInsight = data.buildInsights().firstOrNull()
+    val topInsight = remember(data, languageTag) { data.buildStructuredInsights(languageTag).firstOrNull() }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -115,7 +132,10 @@ fun OverviewScreen(
                 onOpenProfile = onOpenProfile,
                 trailingAction = {
                     IconButton(
-                        onClick = onNavigateToCalendar,
+                        onClick = {
+                            haptics.tap()
+                            onNavigateToCalendar()
+                        },
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
@@ -123,7 +143,7 @@ fun OverviewScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = "Calendario de flujo",
+                            contentDescription = stringResource(R.string.cd_open_calendar),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -140,23 +160,27 @@ fun OverviewScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Hola, $firstName",
+                        text = stringResource(R.string.overview_greeting, firstName),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Tu pulso financiero",
+                        text = stringResource(R.string.overview_pulse),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
                     )
                 }
                 Spacer(Modifier.width(12.dp))
                 Button(
-                    onClick = { onQuickAddTransaction(TransactionType.EXPENSE) },
+                    onClick = {
+                        haptics.tap()
+                        onQuickAddTransaction(TransactionType.EXPENSE)
+                    },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -171,7 +195,7 @@ fun OverviewScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Registrar", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.action_register), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -213,7 +237,7 @@ fun OverviewScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Ingresos",
+                                text = stringResource(R.string.overview_income),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -232,7 +256,7 @@ fun OverviewScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Ahorro ${data.monthSavingsRatePct}%",
+                            text = stringResource(R.string.overview_savings_pct, data.monthSavingsRatePct),
                             style = MaterialTheme.typography.labelSmall,
                             color = semantics.income
                         )
@@ -249,7 +273,7 @@ fun OverviewScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Gastos",
+                                text = stringResource(R.string.overview_expenses),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -268,7 +292,9 @@ fun OverviewScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (data.monthNetCents >= 0) "En balance" else "Sobre ingresos",
+                            text = stringResource(
+                                if (data.monthNetCents >= 0) R.string.overview_in_balance else R.string.overview_over_income
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (data.monthNetCents >= 0) semantics.income else semantics.expense
                         )
@@ -279,25 +305,53 @@ fun OverviewScreen(
 
         if (topInsight != null) {
             item {
-                EditorialCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                val (badgeContainer, badgeContent, severityLabel) = when (topInsight.severity) {
+                    InsightSeverity.ALERT -> Triple(semantics.expenseContainer, semantics.expense, stringResource(R.string.a11y_severity_alert))
+                    InsightSeverity.WARNING -> Triple(semantics.warningContainer, semantics.warning, stringResource(R.string.a11y_severity_warning))
+                    InsightSeverity.POSITIVE -> Triple(semantics.incomeContainer, semantics.income, stringResource(R.string.a11y_severity_positive))
+                    InsightSeverity.INFO -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, stringResource(R.string.a11y_severity_info))
+                }
+                CaudalStaggeredSection(index = 1, reducedMotion = reducedMotion) {
+                    EditorialCard(
+                        onClick = onNavigateToAnalytics,
+                        modifier = Modifier.testTag("overview_top_insight_card")
                     ) {
-                        StatusPill(
-                            text = "Idea",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = topInsight,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusPill(
+                                    text = severityLabel,
+                                    containerColor = badgeContainer,
+                                    contentColor = badgeContent
+                                )
+                                topInsight.metricLabel?.let { metric ->
+                                    StatusPill(
+                                        text = metric,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            Text(
+                                text = topInsight.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = topInsight.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -305,38 +359,40 @@ fun OverviewScreen(
 
         // Quick Actions Row
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickActionTile(
-                    icon = Icons.Rounded.ArrowUpward,
-                    label = "Gasto",
-                    tint = semantics.expense,
-                    modifier = Modifier.weight(1f).testTag("quick_add_expense"),
-                    onClick = { onQuickAddTransaction(TransactionType.EXPENSE) }
-                )
-                QuickActionTile(
-                    icon = Icons.Rounded.ArrowDownward,
-                    label = "Ingreso",
-                    tint = semantics.income,
-                    modifier = Modifier.weight(1f).testTag("quick_add_income"),
-                    onClick = { onQuickAddTransaction(TransactionType.INCOME) }
-                )
-                QuickActionTile(
-                    icon = Icons.Rounded.SwapHoriz,
-                    label = "Transferir",
-                    tint = semantics.transfer,
-                    modifier = Modifier.weight(1f).testTag("quick_add_transfer"),
-                    onClick = { onQuickAddTransaction(TransactionType.TRANSFER) }
-                )
-                QuickActionTile(
-                    icon = Icons.Rounded.Flag,
-                    label = "Meta",
-                    tint = semantics.gold,
-                    modifier = Modifier.weight(1f).testTag("quick_add_goal"),
-                    onClick = onAddGoal
-                )
+            CaudalStaggeredSection(index = 2, reducedMotion = reducedMotion) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        icon = Icons.Rounded.ArrowUpward,
+                        label = stringResource(R.string.overview_quick_expense),
+                        tint = semantics.expense,
+                        modifier = Modifier.weight(1f).testTag("quick_add_expense"),
+                        onClick = { haptics.tap(); onQuickAddTransaction(TransactionType.EXPENSE) }
+                    )
+                    QuickActionTile(
+                        icon = Icons.Rounded.ArrowDownward,
+                        label = stringResource(R.string.overview_quick_income),
+                        tint = semantics.income,
+                        modifier = Modifier.weight(1f).testTag("quick_add_income"),
+                        onClick = { haptics.tap(); onQuickAddTransaction(TransactionType.INCOME) }
+                    )
+                    QuickActionTile(
+                        icon = Icons.Rounded.SwapHoriz,
+                        label = stringResource(R.string.overview_quick_transfer),
+                        tint = semantics.transfer,
+                        modifier = Modifier.weight(1f).testTag("quick_add_transfer"),
+                        onClick = { haptics.tap(); onQuickAddTransaction(TransactionType.TRANSFER) }
+                    )
+                    QuickActionTile(
+                        icon = Icons.Rounded.Flag,
+                        label = stringResource(R.string.overview_quick_goal),
+                        tint = semantics.gold,
+                        modifier = Modifier.weight(1f).testTag("quick_add_goal"),
+                        onClick = { haptics.tap(); onAddGoal() }
+                    )
+                }
             }
         }
 
@@ -350,12 +406,12 @@ fun OverviewScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Flujo del mes",
+                            text = stringResource(R.string.overview_month_flow),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         StatusPill(
-                            text = "Ahorro ${data.monthSavingsRatePct}%",
+                            text = stringResource(R.string.overview_savings_pct, data.monthSavingsRatePct),
                             containerColor = if (data.monthNetCents >= 0) semantics.incomeContainer else semantics.expenseContainer,
                             contentColor = if (data.monthNetCents >= 0) semantics.income else semantics.expense
                         )
@@ -366,7 +422,7 @@ fun OverviewScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Ingresos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.overview_income), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = FormatUtils.formatMoney(data.monthIncomeCents, data.currencySymbol, data.hideBalances),
                                 style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
@@ -374,7 +430,7 @@ fun OverviewScreen(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Gastos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.overview_expenses), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = FormatUtils.formatMoney(data.monthExpenseCents, data.currencySymbol, data.hideBalances),
                                 style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
@@ -399,7 +455,7 @@ fun OverviewScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Balance neto",
+                            text = stringResource(R.string.overview_net_balance),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -419,7 +475,7 @@ fun OverviewScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Disponible diario estimado",
+                                text = stringResource(R.string.overview_daily_safe),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -438,8 +494,8 @@ fun OverviewScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
-                    title = "Tus cuentas",
-                    actionLabel = if (data.activeAccounts.isNotEmpty()) "Ver todas" else null,
+                    title = stringResource(R.string.overview_your_accounts),
+                    actionLabel = if (data.activeAccounts.isNotEmpty()) stringResource(R.string.action_see_all_fem) else null,
                     onActionClick = onNavigateToAccounts
                 )
                 if (data.activeAccounts.isEmpty()) {
@@ -488,7 +544,7 @@ fun OverviewScreen(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        text = "Nueva cuenta",
+                                        text = stringResource(R.string.overview_new_account),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -504,8 +560,8 @@ fun OverviewScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
-                    title = "Próximos 7 días",
-                    actionLabel = "Ver calendario",
+                    title = stringResource(R.string.overview_next_7_days),
+                    actionLabel = stringResource(R.string.overview_see_calendar),
                     onActionClick = onNavigateToCalendar
                 )
                 if (upcoming7Days.isEmpty()) {
@@ -524,12 +580,12 @@ fun OverviewScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Sin vencimientos en los próximos 7 días",
+                                    text = stringResource(R.string.overview_no_upcoming),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Explora tu proyección mensual en el calendario de flujo.",
+                                    text = stringResource(R.string.overview_explore_calendar),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -604,16 +660,16 @@ fun OverviewScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader(
-                    title = "Últimos movimientos",
-                    actionLabel = if (data.activeTransactions.isNotEmpty()) "Ver todos" else null,
+                    title = stringResource(R.string.overview_recent_tx),
+                    actionLabel = if (data.activeTransactions.isNotEmpty()) stringResource(R.string.action_see_all) else null,
                     onActionClick = onNavigateToTransactions
                 )
                 EditorialCard {
                     if (recentTransactions.isEmpty()) {
                         EmptyStatePanel(
-                            title = "¡Registra tu primer gasto en 10 segundos!",
-                            message = "Usa el botón inferior con nuestro teclado rápido de 3 toques y descubre tu saldo seguro real.",
-                            actionLabel = "Registrar primer gasto",
+                            title = stringResource(R.string.overview_empty_tx_title),
+                            message = stringResource(R.string.overview_empty_tx_msg),
+                            actionLabel = stringResource(R.string.overview_empty_tx_cta),
                             onAction = { onQuickAddTransaction(TransactionType.EXPENSE) }
                         )
                     } else {
@@ -682,6 +738,10 @@ private fun NetWorthHeroCard(
             drawPath(path2, color = HeroMintHighlight.copy(alpha = 0.12f), style = Stroke(width = 1.5.dp.toPx()))
         }
 
+        val haptics = rememberCaudalHaptics()
+        val reducedMotion = rememberReducedMotionEnabled()
+        val hiddenLabel = stringResource(R.string.a11y_balances_hidden)
+        val safeTitle = stringResource(R.string.overview_safe_to_spend)
         Column(modifier = Modifier.padding(22.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -689,7 +749,7 @@ private fun NetWorthHeroCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Disponible para gastar hoy",
+                    text = safeTitle,
                     style = MaterialTheme.typography.labelLarge,
                     color = HeroMintHighlight
                 )
@@ -706,7 +766,10 @@ private fun NetWorthHeroCard(
                         )
                     }
                     IconButton(
-                        onClick = onToggleHide,
+                        onClick = {
+                            haptics.tap()
+                            onToggleHide()
+                        },
                         modifier = Modifier.testTag("toggle_balance_visibility")
                     ) {
                         Icon(
@@ -723,14 +786,33 @@ private fun NetWorthHeroCard(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = FormatUtils.formatMoney(safeToSpendCents, currencySymbol, hidden = hideBalances),
-                    style = MaterialTheme.typography.displayMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).clickable(onClick = onToggleHide)
-                )
+                val formattedSafe = FormatUtils.formatMoney(safeToSpendCents, currencySymbol, hidden = hideBalances)
+                AnimatedContent(
+                    targetState = hideBalances to formattedSafe,
+                    transitionSpec = {
+                        val ms = if (reducedMotion) 0 else 180
+                        fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+                    },
+                    label = "hero_balance_visibility",
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            haptics.tap()
+                            onToggleHide()
+                        }
+                        .semantics {
+                            contentDescription = if (hideBalances) "$safeTitle: $hiddenLabel" else "$safeTitle: $formattedSafe"
+                        }
+                ) { (_, displayText) ->
+                    Text(
+                        text = displayText,
+                        style = MaterialTheme.typography.displayMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (budgetUsedPct != null) {
@@ -756,12 +838,15 @@ private fun NetWorthHeroCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "$budgetUsedPct% usado este mes",
+                        text = stringResource(R.string.overview_budget_used_pct, budgetUsedPct),
                         style = MaterialTheme.typography.labelSmall,
                         color = HeroMintHighlight
                     )
                     Text(
-                        text = "Patrimonio: ${FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)}",
+                        text = stringResource(
+                            R.string.overview_net_worth_label,
+                            FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.85f)
                     )
@@ -777,7 +862,10 @@ private fun NetWorthHeroCard(
                         color = Color.White.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = "Patrimonio: ${FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)}",
+                            text = stringResource(
+                                R.string.overview_net_worth_label,
+                                FormatUtils.formatMoney(netWorthCents, currencySymbol, hidden = hideBalances)
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White.copy(alpha = 0.92f),
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
@@ -804,13 +892,13 @@ private fun NetWorthHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 HeroStatBlock(
-                    label = "Activos",
+                    label = stringResource(R.string.overview_assets),
                     value = FormatUtils.formatMoney(assetsCents, currencySymbol, hidden = hideBalances),
                     accent = HeroMintHighlight,
                     modifier = Modifier.weight(1f)
                 )
                 HeroStatBlock(
-                    label = "Deudas",
+                    label = stringResource(R.string.overview_debts),
                     value = FormatUtils.formatMoney(liabilitiesCents, currencySymbol, hidden = hideBalances),
                     accent = HeroGoldAccent,
                     modifier = Modifier.weight(1f)

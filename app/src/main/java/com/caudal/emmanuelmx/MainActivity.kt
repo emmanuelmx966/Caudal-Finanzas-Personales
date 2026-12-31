@@ -1,10 +1,13 @@
 package com.caudal.emmanuelmx
 
+import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -61,6 +64,20 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var financeSessionState: FinanceSessionState
 
+    override fun attachBaseContext(newBase: Context) {
+        val tag = SecurityPreferences.readSyncLanguageTag(newBase)
+        if (tag == "es" || tag == "en" || tag == "pt") {
+            val locale = Locale.forLanguageTag(tag)
+            Locale.setDefault(locale)
+            val config = Configuration(newBase.resources.configuration)
+            config.setLocale(locale)
+            super.attachBaseContext(newBase.createConfigurationContext(config))
+        } else {
+            Locale.setDefault(initialSystemLocale)
+            super.attachBaseContext(newBase)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannels(this)
@@ -107,11 +124,26 @@ class MainActivity : FragmentActivity() {
                         securityPrefs = securityPrefs,
                         financeSessionState = financeSessionState,
                         securitySettings = securitySettings,
-                        onThemeModeChanged = { themeMode = it }
+                        onThemeModeChanged = { themeMode = it },
+                        onUpdateLanguageTag = { tag ->
+                            val normalized = SecurityPreferences.normalizeLanguageTag(tag)
+                            val current = SecurityPreferences.readSyncLanguageTag(this@MainActivity)
+                            if (current != normalized) {
+                                SecurityPreferences.writeSyncLanguageTag(this@MainActivity, normalized)
+                                kotlinx.coroutines.MainScope().launch {
+                                    securityPrefs.setLanguageTag(normalized)
+                                }
+                                recreate()
+                            }
+                        }
                     )
                 }
             }
         }
+    }
+
+    companion object {
+        private val initialSystemLocale: Locale = Locale.getDefault()
     }
 }
 
@@ -122,7 +154,8 @@ private fun AppContent(
     securityPrefs: SecurityPreferences,
     financeSessionState: FinanceSessionState,
     securitySettings: LocalSecuritySettings,
-    onThemeModeChanged: (ThemeMode) -> Unit
+    onThemeModeChanged: (ThemeMode) -> Unit,
+    onUpdateLanguageTag: (String) -> Unit
 ) {
     val currentUser by auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -215,6 +248,10 @@ private fun AppContent(
                 onUpdateAutoLockMinutes = { scope.launch { securityPrefs.setAutoLockMinutes(it) } },
                 onToggleFlagSecure = { scope.launch { securityPrefs.setFlagSecureEnabled(it) } },
                 onUpdateFontScale = { scope.launch { securityPrefs.setFontScaleKey(it) } },
+                onUpdateLanguage = { tag ->
+                    scope.launch { securityPrefs.setLanguageTag(tag) }
+                    onUpdateLanguageTag(tag)
+                },
                 onCompleteOnboarding = { scope.launch { securityPrefs.setOnboardingCompleted(true) } }
             )
         }

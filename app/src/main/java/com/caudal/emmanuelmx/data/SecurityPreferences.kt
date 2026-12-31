@@ -35,7 +35,8 @@ data class LocalSecuritySettings(
     val autoLockMinutes: Int = 5,
     val flagSecureEnabled: Boolean = false,
     val fontScaleKey: String = "MEDIUM",
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val languageTag: String = "SYSTEM"
 ) {
     val hasPin: Boolean get() = pinHash.isNotBlank()
 }
@@ -96,6 +97,7 @@ class SecurityPreferences(private val context: Context) {
         val FLAG_SECURE = booleanPreferencesKey("flag_secure_enabled")
         val FONT_SCALE = stringPreferencesKey("font_scale_key")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val APP_LANGUAGE = stringPreferencesKey("app_language_tag")
     }
 
     val settings: Flow<LocalSecuritySettings> = context.securityDataStore.data.map { prefs ->
@@ -105,7 +107,8 @@ class SecurityPreferences(private val context: Context) {
             autoLockMinutes = prefs[Keys.AUTO_LOCK_MIN] ?: 5,
             flagSecureEnabled = prefs[Keys.FLAG_SECURE] ?: false,
             fontScaleKey = prefs[Keys.FONT_SCALE] ?: "MEDIUM",
-            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+            languageTag = prefs[Keys.APP_LANGUAGE] ?: "SYSTEM"
         )
     }
 
@@ -144,6 +147,12 @@ class SecurityPreferences(private val context: Context) {
 
     suspend fun setOnboardingCompleted(done: Boolean) {
         context.securityDataStore.edit { it[Keys.ONBOARDING_DONE] = done }
+    }
+
+    suspend fun setLanguageTag(tag: String) {
+        val normalized = normalizeLanguageTag(tag)
+        writeSyncLanguageTag(context, normalized)
+        context.securityDataStore.edit { it[Keys.APP_LANGUAGE] = normalized }
     }
 
     /**
@@ -261,6 +270,25 @@ class SecurityPreferences(private val context: Context) {
 
         const val HASH_SCHEME_V2 = "pbkdf2_v2"
         const val HASH_SCHEME_V3 = "pbkdf2_v3"
+
+        private const val LOCALE_PREFS = "caudal_locale_prefs"
+        private const val KEY_SYNC_LANGUAGE = "sync_language_tag"
+
+        fun normalizeLanguageTag(raw: String): String = when (raw.lowercase()) {
+            "es", "en", "pt" -> raw.lowercase()
+            else -> "SYSTEM"
+        }
+
+        fun readSyncLanguageTag(context: Context): String =
+            context.getSharedPreferences(LOCALE_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_SYNC_LANGUAGE, "SYSTEM") ?: "SYSTEM"
+
+        fun writeSyncLanguageTag(context: Context, tag: String) {
+            context.getSharedPreferences(LOCALE_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_SYNC_LANGUAGE, normalizeLanguageTag(tag))
+                .commit()
+        }
 
         private val secureRandom = SecureRandom()
 

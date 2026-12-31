@@ -36,9 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.caudal.emmanuelmx.R
+import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
 import kotlinx.coroutines.launch
 
 private data class OnboardingSlide(
@@ -56,23 +61,24 @@ fun OnboardingScreen(
     val slides = listOf(
         OnboardingSlide(
             icon = Icons.Rounded.AccountBalanceWallet,
-            title = "Todas tus cuentas en orden",
-            description = "Organiza efectivo, bancos, tarjetas de crédito, ahorros e inversiones con transferencias y seguimiento de saldo real."
+            title = stringResource(R.string.onboarding_slide1_title),
+            description = stringResource(R.string.onboarding_slide1_desc)
         ),
         OnboardingSlide(
             icon = Icons.Rounded.Insights,
-            title = "Presupuestos y metas claras",
-            description = "Crea sobres mensuales con rollover, controla suscripciones recurrentes, calcula estrategias para tus deudas y analiza tus hábitos."
+            title = stringResource(R.string.onboarding_slide2_title),
+            description = stringResource(R.string.onboarding_slide2_desc)
         ),
         OnboardingSlide(
             icon = Icons.Rounded.Security,
-            title = "Tu privacidad siempre protegida",
-            description = "Activa el bloqueo biométrico o PIN, el modo discreto para ocultar saldos, bloqueo de capturas y exportación en CSV, PDF y JSON."
+            title = stringResource(R.string.onboarding_slide3_title),
+            description = stringResource(R.string.onboarding_slide3_desc)
         )
     )
 
     val pagerState = rememberPagerState(pageCount = { slides.size })
     val scope = rememberCoroutineScope()
+    val haptics = rememberCaudalHaptics()
 
     Scaffold { innerPadding ->
         Box(
@@ -93,10 +99,10 @@ fun OnboardingScreen(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(
-                        onClick = onFinish,
+                        onClick = { haptics.tap(); onFinish() },
                         modifier = Modifier.testTag("onboarding_skip_btn")
                     ) {
-                        Text("Omitir")
+                        Text(stringResource(R.string.onboarding_skip))
                     }
                 }
 
@@ -133,7 +139,8 @@ fun OnboardingScreen(
                             text = slide.title,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.semantics { heading() }
                         )
 
                         Text(
@@ -169,6 +176,7 @@ fun OnboardingScreen(
                     if (!hasAccounts) {
                         OutlinedButton(
                             onClick = {
+                                haptics.confirm()
                                 onCreateBasicAccounts()
                                 onFinish()
                             },
@@ -178,23 +186,27 @@ fun OnboardingScreen(
                                 .testTag("onboarding_create_basic_btn"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("Crear cuentas básicas (Efectivo, Banco, Ahorros)")
+                            Text(stringResource(R.string.onboarding_create_basic))
                         }
                         Spacer(Modifier.height(10.dp))
                     }
                     Button(
-                        onClick = onFinish,
+                        onClick = {
+                            haptics.confirm()
+                            onFinish()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                             .testTag("onboarding_start_btn"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Comenzar a usar Caudal")
+                        Text(stringResource(R.string.onboarding_start))
                     }
                 } else {
                     Button(
                         onClick = {
+                            haptics.tap()
                             scope.launch {
                                 pagerState.animateScrollToPage(pagerState.currentPage + 1)
                             }
@@ -205,7 +217,7 @@ fun OnboardingScreen(
                             .testTag("onboarding_next_btn"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Siguiente")
+                        Text(stringResource(R.string.onboarding_next))
                     }
                 }
 

@@ -1,9 +1,12 @@
 package com.caudal.emmanuelmx.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +33,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +45,10 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,10 +68,29 @@ fun EditorialCard(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptics = rememberCaudalHaptics()
+    val cardModifier = modifier
+        .fillMaxWidth()
+        .let { base ->
+            if (onClick != null) {
+                base
+                    .caudalPressScale(interactionSource = interactionSource)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = {
+                            haptics.tap()
+                            onClick()
+                        }
+                    )
+            } else {
+                base
+            }
+        }
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .let { if (onClick != null) it.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick) else it },
+        modifier = cardModifier,
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
@@ -194,7 +222,10 @@ fun SectionHeader(
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .semantics { heading() }
         )
         if (actionLabel != null && onActionClick != null) {
             TextButton(onClick = onActionClick) {
@@ -440,6 +471,8 @@ fun SegmentedTabRow(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = rememberCaudalHaptics()
+    val reducedMotion = rememberReducedMotionEnabled()
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = CircleShape,
@@ -452,24 +485,37 @@ fun SegmentedTabRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             options.forEachIndexed { idx, label ->
-                val selected = idx == selectedIndex
+                val isSelected = idx == selectedIndex
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                    label = "segment_bg_$idx"
+                )
                 Surface(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .clip(CircleShape)
-                        .clickable { onSelect(idx) }
+                        .semantics {
+                            selected = isSelected
+                        }
+                        .clickable(role = Role.Tab) {
+                            if (!isSelected) {
+                                haptics.tap()
+                                onSelect(idx)
+                            }
+                        }
                         .testTag("segment_${label.lowercase()}"),
                     shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
-                    shadowElevation = if (selected) 2.dp else 0.dp
+                    color = bgColor,
+                    shadowElevation = if (isSelected) 2.dp else 0.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

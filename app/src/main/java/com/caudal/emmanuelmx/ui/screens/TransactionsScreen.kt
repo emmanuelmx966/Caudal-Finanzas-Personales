@@ -44,8 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.caudal.emmanuelmx.R
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
@@ -59,6 +63,7 @@ import com.caudal.emmanuelmx.ui.components.MonthSelectorBar
 import com.caudal.emmanuelmx.ui.components.MonthlyExpenseHeatmap
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
 import com.caudal.emmanuelmx.ui.components.TransactionRow
+import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
 
 private enum class TxSortOrder(val label: String) {
@@ -94,6 +99,7 @@ fun TransactionsScreen(
     var calendarMode by remember { mutableStateOf(false) }
     var sectionTab by remember { mutableIntStateOf(0) } // 0 = Activos, 1 = Papelera
     val semantics = CaudalThemeExtras.colors
+    val haptics = rememberCaudalHaptics()
 
     val unusualIds = remember(data.activeTransactions) {
         TransactionSearchEngine.findUnusualTransactionIds(data.activeTransactions)
@@ -207,14 +213,16 @@ fun TransactionsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Movimientos",
+                    text = stringResource(R.string.tx_title),
                     style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
                 )
                 if (sectionTab == 0) {
                     Row {
                         IconButton(
                             onClick = {
+                                haptics.tap()
                                 val nextIdx = (TxSortOrder.entries.indexOf(sortOrder) + 1) % TxSortOrder.entries.size
                                 sortOrder = TxSortOrder.entries[nextIdx]
                             },
@@ -223,7 +231,10 @@ fun TransactionsScreen(
                             Icon(Icons.Rounded.SwapVert, contentDescription = "Cambiar orden: ${sortOrder.label}")
                         }
                         IconButton(
-                            onClick = { calendarMode = !calendarMode },
+                            onClick = {
+                                haptics.tap()
+                                calendarMode = !calendarMode
+                            },
                             modifier = Modifier.testTag("tx_view_toggle_btn")
                         ) {
                             Icon(
@@ -238,7 +249,10 @@ fun TransactionsScreen(
 
         item {
             SegmentedTabRow(
-                options = listOf("Activos", "Papelera (${data.trashTransactions.size})"),
+                options = listOf(
+                    stringResource(R.string.tx_tab_active),
+                    stringResource(R.string.tx_tab_trash, data.trashTransactions.size)
+                ),
                 selectedIndex = sectionTab,
                 onSelect = { sectionTab = it }
             )
@@ -315,17 +329,17 @@ fun TransactionsScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     SummaryMiniColumn(
-                        label = "Ingresos",
+                        label = stringResource(R.string.overview_income),
                         value = FormatUtils.formatMoney(data.monthIncomeCents, data.currencySymbol, data.hideBalances, decimals = 0),
                         color = semantics.income
                     )
                     SummaryMiniColumn(
-                        label = "Gastos",
+                        label = stringResource(R.string.overview_expenses),
                         value = FormatUtils.formatMoney(data.monthExpenseCents, data.currencySymbol, data.hideBalances, decimals = 0),
                         color = semantics.expense
                     )
                     SummaryMiniColumn(
-                        label = "Balance",
+                        label = stringResource(R.string.overview_net_balance),
                         value = FormatUtils.formatMoney(data.monthNetCents, data.currencySymbol, data.hideBalances, showSign = true, decimals = 0),
                         color = if (data.monthNetCents >= 0) semantics.income else semantics.expense
                     )
@@ -358,7 +372,7 @@ fun TransactionsScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar por nota, monto, categoría o #etiqueta") },
+                placeholder = { Text(stringResource(R.string.tx_search_placeholder)) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -381,46 +395,46 @@ fun TransactionsScreen(
                 item {
                     FilterChip(
                         selected = selectedTypeFilter == null,
-                        onClick = { selectedTypeFilter = null },
-                        label = { Text("Todos") }
+                        onClick = { haptics.tap(); selectedTypeFilter = null },
+                        label = { Text(stringResource(R.string.tx_filter_all)) }
                     )
                 }
                 item {
                     FilterChip(
                         selected = selectedTypeFilter == TransactionType.EXPENSE,
-                        onClick = { selectedTypeFilter = TransactionType.EXPENSE },
-                        label = { Text("Gastos") }
+                        onClick = { haptics.tap(); selectedTypeFilter = TransactionType.EXPENSE },
+                        label = { Text(stringResource(R.string.tx_filter_expenses)) }
                     )
                 }
                 item {
                     FilterChip(
                         selected = selectedTypeFilter == TransactionType.INCOME,
-                        onClick = { selectedTypeFilter = TransactionType.INCOME },
-                        label = { Text("Ingresos") }
+                        onClick = { haptics.tap(); selectedTypeFilter = TransactionType.INCOME },
+                        label = { Text(stringResource(R.string.tx_filter_income)) }
                     )
                 }
                 item {
                     FilterChip(
                         selected = selectedTypeFilter == TransactionType.TRANSFER,
-                        onClick = { selectedTypeFilter = TransactionType.TRANSFER },
-                        label = { Text("Transferencias") }
+                        onClick = { haptics.tap(); selectedTypeFilter = TransactionType.TRANSFER },
+                        label = { Text(stringResource(R.string.tx_filter_transfers)) }
                     )
                 }
                 item {
                     FilterChip(
                         selected = featuredOnly,
-                        onClick = { featuredOnly = !featuredOnly },
+                        onClick = { haptics.tap(); featuredOnly = !featuredOnly },
                         leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                        label = { Text("Destacadas") },
+                        label = { Text(stringResource(R.string.tx_filter_featured)) },
                         modifier = Modifier.testTag("tx_featured_chip")
                     )
                 }
                 item {
                     FilterChip(
                         selected = minAmountInput.isNotBlank() || maxAmountInput.isNotBlank(),
-                        onClick = { showAmountFilterDialog = true },
+                        onClick = { haptics.tap(); showAmountFilterDialog = true },
                         leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                        label = { Text("Monto") },
+                        label = { Text(stringResource(R.string.tx_filter_amount)) },
                         modifier = Modifier.testTag("tx_amount_filter_chip")
                     )
                 }

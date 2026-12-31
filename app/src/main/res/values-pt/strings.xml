@@ -1,0 +1,189 @@
+<resources>
+    <string name="app_name">Caudal</string>
+    <string name="tagline">Suas finanças pessoais, com clareza e calma</string>
+
+    <!-- Navegação -->
+    <string name="nav_overview">Início</string>
+    <string name="nav_transactions">Lançamentos</string>
+    <string name="nav_plan">Plano</string>
+    <string name="nav_accounts">Contas</string>
+    <string name="nav_analytics">Análises</string>
+
+    <!-- Autenticação -->
+    <string name="auth_title">Caudal</string>
+    <string name="auth_headline">Controle total do seu patrimônio pessoal</string>
+    <string name="auth_subtitle">Organize contas, lançamentos, orçamentos, metas e dívidas em um só lugar, sincronizados com sua conta Google.</string>
+    <string name="auth_sign_in_google">Continuar com o Google</string>
+    <string name="auth_feature_accounts">Multi-conta</string>
+    <string name="auth_feature_budgets">Orçamentos</string>
+    <string name="auth_feature_goals">Metas e dívidas</string>
+    <string name="auth_feature_analytics">Análise visual</string>
+    <string name="auth_privacy_note">Seus dados são privados e acessíveis apenas por você.</string>
+
+    <!-- Ações comuns -->
+    <string name="action_save">Salvar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Excluir</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_add">Adicionar</string>
+    <string name="action_register">Registrar</string>
+    <string name="action_see_all">Ver todos</string>
+    <string name="action_see_all_fem">Ver todas</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_share_report">Compartilhar relatório</string>
+    <string name="action_sign_out">Sair</string>
+    <string name="action_retry">Tentar novamente</string>
+    <string name="action_register_payment">Registrar pagamento</string>
+    <string name="action_contribute">Contribuir</string>
+    <string name="action_pay_debt">Registrar pagamento</string>
+    <string name="action_create_basic_accounts">Criar contas básicas</string>
+
+    <!-- Início / Overview -->
+    <string name="overview_welcome_fallback">Bem-vindo</string>
+    <string name="overview_greeting">Olá, %1$s</string>
+    <string name="overview_pulse">Seu pulso financeiro</string>
+    <string name="overview_safe_to_spend">Disponível para gastar hoje</string>
+    <string name="overview_income">Receitas</string>
+    <string name="overview_expenses">Despesas</string>
+    <string name="overview_savings_pct">Economia %1$d%%</string>
+    <string name="overview_in_balance">Equilibrado</string>
+    <string name="overview_over_income">Acima da receita</string>
+    <string name="overview_insight_badge">Insight</string>
+    <string name="overview_insight_view_more">Ver mais</string>
+    <string name="overview_quick_expense">Despesa</string>
+    <string name="overview_quick_income">Receita</string>
+    <string name="overview_quick_transfer">Transferir</string>
+    <string name="overview_quick_goal">Meta</string>
+    <string name="overview_month_flow">Fluxo do mês</string>
+    <string name="overview_net_balance">Saldo líquido</string>
+    <string name="overview_daily_safe">Disponível diário estimado</string>
+    <string name="overview_your_accounts">Suas contas</string>
+    <string name="overview_new_account">Nova conta</string>
+    <string name="overview_next_7_days">Próximos 7 dias</string>
+    <string name="overview_see_calendar">Ver calendário</string>
+    <string name="overview_no_upcoming">Sem vencimentos nos próximos 7 dias</string>
+    <string name="overview_explore_calendar">Explore sua projeção mensal no calendário de fluxo.</string>
+    <string name="overview_recent_tx">Últimos lançamentos</string>
+    <string name="overview_assets">Ativos</string>
+    <string name="overview_debts">Dívidas</string>
+    <string name="overview_budget_used_pct">%1$d%% usado neste mês</string>
+    <string name="overview_net_worth_label">Patrimônio: %1$s</string>
+    <string name="overview_empty_tx_title">Registre seu primeiro gasto em 10 segundos!</string>
+    <string name="overview_empty_tx_msg">Use o botão abaixo com nosso teclado rápido de 3 toques e descubra seu saldo seguro real.</string>
+    <string name="overview_empty_tx_cta">Registrar primeiro gasto</string>
+
+    <!-- Lançamentos -->
+    <string name="tx_title">Lançamentos</string>
+    <string name="tx_tab_active">Ativos</string>
+    <string name="tx_tab_trash">Lixeira (%1$d)</string>
+    <string name="tx_search_placeholder">Buscar por nota, valor, categoria ou #tag</string>
+    <string name="tx_filter_all">Todos</string>
+    <string name="tx_filter_expenses">Despesas</string>
+    <string name="tx_filter_income">Receitas</string>
+    <string name="tx_filter_transfers">Transferências</string>
+    <string name="tx_filter_featured">Destaques</string>
+    <string name="tx_filter_amount">Valor</string>
+
+    <!-- Planejamento -->
+    <string name="plan_title">Planejamento</string>
+    <string name="plan_tab_budgets">Orçamentos</string>
+    <string name="plan_tab_recurring">Recorrentes</string>
+    <string name="plan_total_budget">Orçamento total</string>
+    <string name="plan_remaining">Restante</string>
+    <string name="plan_safe_daily">Seguro por dia</string>
+    <string name="plan_budgets_header">Categorias orçadas</string>
+    <string name="plan_recurring_header">Pagamentos e receitas recorrentes</string>
+
+    <!-- Contas -->
+    <string name="accounts_title">Contas e Patrimônio</string>
+    <string name="accounts_tab_accounts">Contas</string>
+    <string name="accounts_tab_goals">Metas</string>
+    <string name="accounts_tab_debts">Dívidas</string>
+    <string name="accounts_liabilities">Passivos</string>
+    <string name="accounts_goals_header">Metas de economia</string>
+    <string name="accounts_debts_header">Dívidas e empréstimos</string>
+
+    <!-- Análises & Insights -->
+    <string name="analytics_title">Análises</string>
+    <string name="analytics_export_csv">Exportar CSV</string>
+    <string name="analytics_export_pdf">Relatório PDF</string>
+    <string name="analytics_period_month">Mês</string>
+    <string name="analytics_period_3m">3M</string>
+    <string name="analytics_period_6m">6M</string>
+    <string name="analytics_period_all">Tudo</string>
+    <string name="analytics_savings_rate">Taxa economia</string>
+    <string name="analytics_insights_title">Insights inteligentes</string>
+    <string name="analytics_insights_subtitle">Alertas acionáveis baseados no seu fluxo e orçamentos</string>
+    <string name="analytics_cashflow_title">Fluxo de caixa (últimos 6 meses)</string>
+    <string name="analytics_cashflow_hint">Toque em uma barra ou dê zoom para explorar cada mês.</string>
+    <string name="analytics_savings_title">Tendência de economia acumulada</string>
+    <string name="analytics_savings_hint">Toque ou deslize na curva para ver a economia acumulada.</string>
+    <string name="analytics_heatmap_title">Mapa de calor diário (%1$s)</string>
+    <string name="analytics_donut_title">Distribuição de despesas</string>
+    <string name="analytics_executive_summary">Resumo executivo</string>
+
+    <!-- Calendário de fluxo -->
+    <string name="calendar_title">Calendário de fluxo</string>
+    <string name="calendar_subtitle">Projeção diária real e programada</string>
+    <string name="calendar_green_days">%1$d dias no verde</string>
+    <string name="calendar_risk_days">%1$d dias em risco</string>
+
+    <!-- Bloqueio e Onboarding -->
+    <string name="lock_title">Caudal está bloqueado</string>
+    <string name="lock_subtitle_pin">Use sua biometria ou digite seu PIN de 4 dígitos</string>
+    <string name="lock_subtitle_bio">Confirme sua identidade para continuar</string>
+    <string name="lock_pin_error">PIN incorreto. Tente novamente.</string>
+    <string name="lock_unlock_bio">Desbloquear com biometria</string>
+    <string name="lock_signout">Trocar ou sair da conta</string>
+    <string name="onboarding_skip">Pular</string>
+    <string name="onboarding_next">Próximo</string>
+    <string name="onboarding_start">Começar a usar o Caudal</string>
+    <string name="onboarding_create_basic">Criar contas básicas (Dinheiro, Banco, Poupança)</string>
+    <string name="onboarding_slide1_title">Todas as suas contas em ordem</string>
+    <string name="onboarding_slide1_desc">Organize dinheiro, bancos, cartões de crédito, poupança e investimentos com transferências e acompanhamento real.</string>
+    <string name="onboarding_slide2_title">Orçamentos e metas claras</string>
+    <string name="onboarding_slide2_desc">Crie envelopes mensais com rollover, controle assinaturas recorrentes, planeje quitação de dívidas e analise hábitos.</string>
+    <string name="onboarding_slide3_title">Sua privacidade sempre protegida</string>
+    <string name="onboarding_slide3_desc">Ative bloqueio biométrico ou PIN, modo discreto para ocultar saldos, bloqueio de capturas e exportação em CSV, PDF e JSON.</string>
+
+    <!-- Configurações e Idioma -->
+    <string name="settings_title">Perfil e configurações</string>
+    <string name="settings_language">Idioma</string>
+    <string name="settings_lang_system">Sistema</string>
+    <string name="settings_lang_es">Español</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_lang_pt">Português</string>
+
+    <!-- Acessibilidade & Descrições de conteúdo -->
+    <string name="cd_toggle_visibility">Mostrar ou ocultar saldos</string>
+    <string name="cd_profile_settings">Abrir perfil e preferências</string>
+    <string name="cd_previous_month">Mês anterior</string>
+    <string name="cd_next_month">Próximo mês</string>
+    <string name="cd_add_transaction">Novo lançamento</string>
+    <string name="cd_welcome_illustration">Ilustração editorial de fluxo financeiro</string>
+    <string name="cd_empty_illustration">Caderno vazio de planejamento financeiro</string>
+    <string name="cd_open_calendar">Calendário de fluxo</string>
+    <string name="cd_pin_progress">PIN: %1$d de 4 dígitos inseridos</string>
+    <string name="cd_use_biometrics">Usar biometria</string>
+    <string name="cd_delete_digit">Apagar dígito</string>
+    <string name="a11y_balances_hidden">Saldo oculto</string>
+    <string name="a11y_severity_alert">Alerta</string>
+    <string name="a11y_severity_warning">Atenção</string>
+    <string name="a11y_severity_positive">Positivo</string>
+    <string name="a11y_severity_info">Info</string>
+
+    <!-- Widgets & Notificações -->
+    <string name="widget_name">Caudal — Resumo financeiro</string>
+    <string name="widget_description">Saldo seguro do dia, fluxo diário e últimos lançamentos na tela inicial.</string>
+    <string name="notif_channel_debts">Lembretes de dívidas</string>
+    <string name="notif_channel_recurring">Contas recorrentes</string>
+    <string name="notif_channel_budgets">Alertas de orçamento</string>
+    <string name="notif_channel_goals">Metas de economia</string>
+    <string name="notif_channel_safe_day">Dia seguro sem gastos</string>
+
+    <!-- Fase 3 -->
+    <string name="action_refresh_fx">Atualizar taxas de câmbio</string>
+    <string name="action_backup_drive">Backup criptografado no Drive</string>
+    <string name="action_restore_drive">Restaurar do Drive</string>
+    <string name="action_import_statement">Importar extrato (OFX / QFX / CSV)</string>
+</resources>

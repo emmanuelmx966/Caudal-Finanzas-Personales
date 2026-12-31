@@ -194,6 +194,7 @@ fun CaudalApp(
     onUpdateAutoLockMinutes: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
     onUpdateFontScale: (String) -> Unit,
+    onUpdateLanguage: (String) -> Unit = {},
     onCompleteOnboarding: () -> Unit
 ) {
     val uiState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
@@ -461,7 +462,7 @@ fun CaudalApp(
                                             contentDescription = null
                                         )
                                     },
-                                    text = { Text("Registrar", style = MaterialTheme.typography.labelLarge) },
+                                    text = { Text(stringResource(R.string.action_register), style = MaterialTheme.typography.labelLarge) },
                                     shape = CircleShape,
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -597,9 +598,15 @@ fun CaudalApp(
                                             .fillMaxHeight()
                                             .widthIn(max = 760.dp)
                                     ) {
+                                    val activeLanguageTag = if (securitySettings.languageTag == "SYSTEM") {
+                                        java.util.Locale.getDefault().language.ifBlank { "es" }
+                                    } else {
+                                        securitySettings.languageTag
+                                    }
                                     composable(Routes.OVERVIEW) {
                                         OverviewScreen(
                                             data = data,
+                                            languageTag = activeLanguageTag,
                                             onToggleHideBalances = { dashboardViewModel.toggleHideBalances(data.hideBalances) },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile },
                                             onQuickAddTransaction = { type ->
@@ -614,7 +621,8 @@ fun CaudalApp(
                                             onNavigateToTransactions = { navigateTo(Routes.TRANSACTIONS) },
                                             onNavigateToAccounts = { navigateTo(Routes.ACCOUNTS) },
                                             onNavigateToPlan = { navigateTo(Routes.PLAN) },
-                                            onNavigateToCalendar = { navController.navigate(Routes.CALENDAR) }
+                                            onNavigateToCalendar = { navController.navigate(Routes.CALENDAR) },
+                                            onNavigateToAnalytics = { navigateTo(Routes.ANALYTICS) }
                                         )
                                     }
 
@@ -679,6 +687,7 @@ fun CaudalApp(
                                     composable(Routes.ANALYTICS) {
                                         AnalyticsScreen(
                                             data = data,
+                                            languageTag = activeLanguageTag,
                                             onAddTransaction = { activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE) },
                                             onExportCsv = {
                                                 ExportImportUtils.exportTransactionsCsv(context, data).onFailure {
@@ -692,7 +701,7 @@ fun CaudalApp(
                                             },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
-                                        }
+                                    }
                                     }
                                 }
                             }
@@ -943,6 +952,7 @@ fun CaudalApp(
                         onUpdateFirstDay = { settingsViewModel.updateFirstDay(it) },
                         onUpdateSavingsGoalPct = { settingsViewModel.updateSavingsGoalPct(it) },
                         onUpdateFontScale = onUpdateFontScale,
+                        onUpdateLanguage = onUpdateLanguage,
                         onToggleBiometric = onToggleBiometric,
                         onOpenPinSetup = { activeSheet = ActiveSheet.PinSetup },
                         onUpdateAutoLockMinutes = onUpdateAutoLockMinutes,

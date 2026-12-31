@@ -38,10 +38,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import com.caudal.emmanuelmx.data.CategoryCatalog
 import com.caudal.emmanuelmx.data.CustomCategory
 import com.caudal.emmanuelmx.data.FormatUtils
@@ -154,8 +159,14 @@ fun CategoryDonutChart(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .padding(horizontal = 34.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { onSelectCategory(null) }
+                    .semantics(mergeDescendants = true) {
+                        val valueDesc = if (hideBalances) "***" else FormatUtils.formatMoney(centerAmount, currencySymbol, hidden = false, decimals = 0)
+                        contentDescription = "$centerTitle: $valueDesc"
+                    }
             ) {
                 Text(
                     text = centerTitle,
@@ -389,8 +400,9 @@ fun AnimatedLinearMeter(
     height: Int = 8,
     modifier: Modifier = Modifier
 ) {
+    val clamped = progress.coerceIn(0f, 1f)
     val animated by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
+        targetValue = clamped,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 260f),
         label = "meter_progress"
     )
@@ -400,6 +412,9 @@ fun AnimatedLinearMeter(
             .height(height.dp)
             .clip(CircleShape)
             .background(trackColor)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(current = clamped, range = 0f..1f)
+            }
     ) {
         Box(
             modifier = Modifier
@@ -549,12 +564,16 @@ fun MonthlyExpenseHeatmap(
                 week.forEach { day ->
                     val amount = dailyExpenses[day] ?: 0L
                     val ratio = if (amount <= 0L) 0f else (amount.toFloat() / maxDay.toFloat()).coerceIn(0.18f, 1f)
+                    val dayAmtLabel = if (hideBalances) "***" else FormatUtils.formatCompactMoney(amount, currencySymbol, false)
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(34.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (amount <= 0L) emptyColor else heatBase.copy(alpha = 0.16f + ratio * 0.72f)),
+                            .background(if (amount <= 0L) emptyColor else heatBase.copy(alpha = 0.16f + ratio * 0.72f))
+                            .semantics {
+                                contentDescription = "$day: $dayAmtLabel"
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

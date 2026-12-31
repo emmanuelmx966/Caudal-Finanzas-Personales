@@ -60,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -738,6 +740,7 @@ fun ProfileSettingsSheet(
     onUpdateFirstDay: (FirstDayPref) -> Unit,
     onUpdateSavingsGoalPct: (Long) -> Unit,
     onUpdateFontScale: (String) -> Unit,
+    onUpdateLanguage: (String) -> Unit = {},
     onToggleBiometric: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
     onUpdateAutoLockMinutes: (Int) -> Unit,
@@ -830,7 +833,11 @@ fun ProfileSettingsSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column {
-                Text("Configuración y perfil", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
                 Spacer(Modifier.height(4.dp))
                 if (profile.email.isNotBlank()) {
                     Text(profile.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -871,6 +878,22 @@ fun ProfileSettingsSheet(
                             selected = securitySettings.fontScaleKey == key,
                             onClick = { onUpdateFontScale(key) },
                             label = { Text(label) }
+                        )
+                    }
+                }
+                Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "SYSTEM" to R.string.settings_lang_system,
+                        "es" to R.string.settings_lang_es,
+                        "en" to R.string.settings_lang_en,
+                        "pt" to R.string.settings_lang_pt
+                    ).forEach { (code, labelRes) ->
+                        FilterChip(
+                            selected = securitySettings.languageTag == code,
+                            onClick = { onUpdateLanguage(code) },
+                            label = { Text(stringResource(labelRes)) },
+                            modifier = Modifier.testTag("lang_chip_$code")
                         )
                     }
                 }

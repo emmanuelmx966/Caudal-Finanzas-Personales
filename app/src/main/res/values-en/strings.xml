@@ -1,0 +1,189 @@
+<resources>
+    <string name="app_name">Caudal</string>
+    <string name="tagline">Your personal finances, with clarity and calm</string>
+
+    <!-- Navigation -->
+    <string name="nav_overview">Home</string>
+    <string name="nav_transactions">Activity</string>
+    <string name="nav_plan">Plan</string>
+    <string name="nav_accounts">Accounts</string>
+    <string name="nav_analytics">Analytics</string>
+
+    <!-- Authentication -->
+    <string name="auth_title">Caudal</string>
+    <string name="auth_headline">Total control of your personal wealth</string>
+    <string name="auth_subtitle">Track accounts, transactions, budgets, savings goals, and debts in one place, synced with your Google account.</string>
+    <string name="auth_sign_in_google">Continue with Google</string>
+    <string name="auth_feature_accounts">Multi-account</string>
+    <string name="auth_feature_budgets">Budgets</string>
+    <string name="auth_feature_goals">Goals &amp; debts</string>
+    <string name="auth_feature_analytics">Visual analytics</string>
+    <string name="auth_privacy_note">Your data is private and only accessible to you.</string>
+
+    <!-- Common actions -->
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_add">Add</string>
+    <string name="action_register">Record</string>
+    <string name="action_see_all">See all</string>
+    <string name="action_see_all_fem">See all</string>
+    <string name="action_back">Back</string>
+    <string name="action_share_report">Share report</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_register_payment">Record payment</string>
+    <string name="action_contribute">Contribute</string>
+    <string name="action_pay_debt">Record payment</string>
+    <string name="action_create_basic_accounts">Create starter accounts</string>
+
+    <!-- Overview -->
+    <string name="overview_welcome_fallback">Welcome</string>
+    <string name="overview_greeting">Hi, %1$s</string>
+    <string name="overview_pulse">Your financial pulse</string>
+    <string name="overview_safe_to_spend">Safe to spend today</string>
+    <string name="overview_income">Income</string>
+    <string name="overview_expenses">Expenses</string>
+    <string name="overview_savings_pct">Saved %1$d%%</string>
+    <string name="overview_in_balance">Balanced</string>
+    <string name="overview_over_income">Over income</string>
+    <string name="overview_insight_badge">Insight</string>
+    <string name="overview_insight_view_more">See more</string>
+    <string name="overview_quick_expense">Expense</string>
+    <string name="overview_quick_income">Income</string>
+    <string name="overview_quick_transfer">Transfer</string>
+    <string name="overview_quick_goal">Goal</string>
+    <string name="overview_month_flow">Monthly cash flow</string>
+    <string name="overview_net_balance">Net balance</string>
+    <string name="overview_daily_safe">Estimated daily allowance</string>
+    <string name="overview_your_accounts">Your accounts</string>
+    <string name="overview_new_account">New account</string>
+    <string name="overview_next_7_days">Next 7 days</string>
+    <string name="overview_see_calendar">Open calendar</string>
+    <string name="overview_no_upcoming">No upcoming bills in the next 7 days</string>
+    <string name="overview_explore_calendar">Explore your monthly projection in the cash-flow calendar.</string>
+    <string name="overview_recent_tx">Recent activity</string>
+    <string name="overview_assets">Assets</string>
+    <string name="overview_debts">Debts</string>
+    <string name="overview_budget_used_pct">%1$d%% used this month</string>
+    <string name="overview_net_worth_label">Net worth: %1$s</string>
+    <string name="overview_empty_tx_title">Log your first expense in 10 seconds!</string>
+    <string name="overview_empty_tx_msg">Tap below to use our 3-tap keypad and discover your true safe-to-spend balance.</string>
+    <string name="overview_empty_tx_cta">Log first expense</string>
+
+    <!-- Transactions -->
+    <string name="tx_title">Activity</string>
+    <string name="tx_tab_active">Active</string>
+    <string name="tx_tab_trash">Trash (%1$d)</string>
+    <string name="tx_search_placeholder">Search by note, amount, category, or #tag</string>
+    <string name="tx_filter_all">All</string>
+    <string name="tx_filter_expenses">Expenses</string>
+    <string name="tx_filter_income">Income</string>
+    <string name="tx_filter_transfers">Transfers</string>
+    <string name="tx_filter_featured">Featured</string>
+    <string name="tx_filter_amount">Amount</string>
+
+    <!-- Plan -->
+    <string name="plan_title">Planning</string>
+    <string name="plan_tab_budgets">Budgets</string>
+    <string name="plan_tab_recurring">Recurring</string>
+    <string name="plan_total_budget">Total budget</string>
+    <string name="plan_remaining">Remaining</string>
+    <string name="plan_safe_daily">Safe per day</string>
+    <string name="plan_budgets_header">Budgeted categories</string>
+    <string name="plan_recurring_header">Recurring bills &amp; income</string>
+
+    <!-- Accounts -->
+    <string name="accounts_title">Accounts &amp; Net Worth</string>
+    <string name="accounts_tab_accounts">Accounts</string>
+    <string name="accounts_tab_goals">Goals</string>
+    <string name="accounts_tab_debts">Debts</string>
+    <string name="accounts_liabilities">Liabilities</string>
+    <string name="accounts_goals_header">Savings goals</string>
+    <string name="accounts_debts_header">Debts &amp; loans</string>
+
+    <!-- Analytics & Insights -->
+    <string name="analytics_title">Analytics</string>
+    <string name="analytics_export_csv">Export CSV</string>
+    <string name="analytics_export_pdf">PDF Report</string>
+    <string name="analytics_period_month">Month</string>
+    <string name="analytics_period_3m">3M</string>
+    <string name="analytics_period_6m">6M</string>
+    <string name="analytics_period_all">All</string>
+    <string name="analytics_savings_rate">Savings rate</string>
+    <string name="analytics_insights_title">Smart insights</string>
+    <string name="analytics_insights_subtitle">Actionable signals from your cash flow and budgets</string>
+    <string name="analytics_cashflow_title">Cash flow (last 6 months)</string>
+    <string name="analytics_cashflow_hint">Tap a bar or zoom to explore each month.</string>
+    <string name="analytics_savings_title">Cumulative savings trend</string>
+    <string name="analytics_savings_hint">Tap or scrub the curve to inspect cumulative savings.</string>
+    <string name="analytics_heatmap_title">Daily expense heatmap (%1$s)</string>
+    <string name="analytics_donut_title">Expense breakdown</string>
+    <string name="analytics_executive_summary">Executive summary</string>
+
+    <!-- Cash-flow Calendar -->
+    <string name="calendar_title">Cash-flow calendar</string>
+    <string name="calendar_subtitle">Actual and scheduled daily projection</string>
+    <string name="calendar_green_days">%1$d green days</string>
+    <string name="calendar_risk_days">%1$d risk days</string>
+
+    <!-- Lock & Onboarding -->
+    <string name="lock_title">Caudal is locked</string>
+    <string name="lock_subtitle_pin">Use biometrics or enter your 4-digit PIN</string>
+    <string name="lock_subtitle_bio">Verify your identity to continue</string>
+    <string name="lock_pin_error">Incorrect PIN. Try again.</string>
+    <string name="lock_unlock_bio">Unlock with biometrics</string>
+    <string name="lock_signout">Switch or sign out</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_start">Start using Caudal</string>
+    <string name="onboarding_create_basic">Create starter accounts (Cash, Bank, Savings)</string>
+    <string name="onboarding_slide1_title">All your accounts in order</string>
+    <string name="onboarding_slide1_desc">Organize cash, bank accounts, credit cards, savings, and investments with transfers and real balance tracking.</string>
+    <string name="onboarding_slide2_title">Clear budgets and goals</string>
+    <string name="onboarding_slide2_desc">Set monthly rollover envelopes, monitor recurring subscriptions, plan debt payoff strategies, and visualize habits.</string>
+    <string name="onboarding_slide3_title">Your privacy always protected</string>
+    <string name="onboarding_slide3_desc">Enable biometric or PIN lock, discreet balance hiding, screenshot protection, and CSV, PDF, and JSON export.</string>
+
+    <!-- Settings & Language -->
+    <string name="settings_title">Profile &amp; settings</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_lang_system">System</string>
+    <string name="settings_lang_es">Español</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_lang_pt">Português</string>
+
+    <!-- Accessibility & Content descriptions -->
+    <string name="cd_toggle_visibility">Show or hide balances</string>
+    <string name="cd_profile_settings">Open profile and preferences</string>
+    <string name="cd_previous_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+    <string name="cd_add_transaction">New transaction</string>
+    <string name="cd_welcome_illustration">Editorial financial flow illustration</string>
+    <string name="cd_empty_illustration">Empty financial planning notebook</string>
+    <string name="cd_open_calendar">Cash-flow calendar</string>
+    <string name="cd_pin_progress">PIN: %1$d of 4 digits entered</string>
+    <string name="cd_use_biometrics">Use biometrics</string>
+    <string name="cd_delete_digit">Delete digit</string>
+    <string name="a11y_balances_hidden">Balance hidden</string>
+    <string name="a11y_severity_alert">Alert</string>
+    <string name="a11y_severity_warning">Warning</string>
+    <string name="a11y_severity_positive">Positive</string>
+    <string name="a11y_severity_info">Info</string>
+
+    <!-- Widgets & Notifications -->
+    <string name="widget_name">Caudal — Financial overview</string>
+    <string name="widget_description">Safe-to-spend today, daily cash flow, and recent activity on your home screen.</string>
+    <string name="notif_channel_debts">Debt reminders</string>
+    <string name="notif_channel_recurring">Recurring bills</string>
+    <string name="notif_channel_budgets">Budget alerts</string>
+    <string name="notif_channel_goals">Savings goals</string>
+    <string name="notif_channel_safe_day">Safe no-spend day</string>
+
+    <!-- Phase 3 -->
+    <string name="action_refresh_fx">Refresh exchange rates</string>
+    <string name="action_backup_drive">Encrypted Drive backup</string>
+    <string name="action_restore_drive">Restore from Drive</string>
+    <string name="action_import_statement">Import statement (OFX / QFX / CSV)</string>
+</resources>

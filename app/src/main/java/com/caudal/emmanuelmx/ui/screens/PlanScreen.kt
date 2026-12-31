@@ -1,5 +1,10 @@
 package com.caudal.emmanuelmx.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +58,7 @@ import com.caudal.emmanuelmx.ui.components.MonthSelectorBar
 import com.caudal.emmanuelmx.ui.components.SectionHeader
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
 import com.caudal.emmanuelmx.ui.components.StatusPill
+import com.caudal.emmanuelmx.ui.components.rememberReducedMotionEnabled
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
 
 @Composable
@@ -71,43 +79,58 @@ fun PlanScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val semantics = CaudalThemeExtras.colors
+    val reducedMotion = rememberReducedMotionEnabled()
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        item {
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             CaudalBrandHeader(
                 displayName = data.profile.displayName,
                 onOpenProfile = onOpenProfile
             )
-        }
-        item {
             Text(
-                text = "Planificación",
+                text = stringResource(R.string.plan_title),
                 style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() }
             )
-        }
-
-        item {
             SegmentedTabRow(
-                options = listOf("Presupuestos", "Recurrentes"),
+                options = listOf(
+                    stringResource(R.string.plan_tab_budgets),
+                    stringResource(R.string.plan_tab_recurring)
+                ),
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it }
             )
         }
 
-        if (selectedTab == 0) {
-            item {
-                MonthSelectorBar(
-                    monthKey = data.selectedMonthKey,
-                    onPrevious = onPreviousMonth,
-                    onNext = onNextMonth,
-                    onResetCurrent = onResetMonth
-                )
-            }
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                val ms = if (reducedMotion) 0 else 180
+                fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+            },
+            label = "plan_tab_transition",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { activeTab ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                if (activeTab == 0) {
+                    item {
+                        MonthSelectorBar(
+                            monthKey = data.selectedMonthKey,
+                            onPrevious = onPreviousMonth,
+                            onNext = onNextMonth,
+                            onResetCurrent = onResetMonth
+                        )
+                    }
 
             if (data.monthBudgets.isNotEmpty()) {
                 item {
@@ -128,7 +151,7 @@ fun PlanScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Presupuesto total",
+                                    text = stringResource(R.string.plan_total_budget),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -157,7 +180,7 @@ fun PlanScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("Restante", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.plan_remaining), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = FormatUtils.formatMoney(remaining, data.currencySymbol, data.hideBalances, showSign = remaining < 0),
                                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
@@ -166,7 +189,7 @@ fun PlanScreen(
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("Seguro por día", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.plan_safe_daily), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = FormatUtils.formatMoney(data.safeDailySpendCents, data.currencySymbol, data.hideBalances),
                                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
@@ -194,7 +217,7 @@ fun PlanScreen(
 
             item {
                 SectionHeader(
-                    title = "Categorías presupuestadas",
+                    title = stringResource(R.string.plan_budgets_header),
                     actionLabel = "+ Nuevo",
                     onActionClick = onAddBudget
                 )
@@ -255,7 +278,7 @@ fun PlanScreen(
 
             item {
                 SectionHeader(
-                    title = "Pagos e ingresos recurrentes",
+                    title = stringResource(R.string.plan_recurring_header),
                     actionLabel = "+ Nuevo",
                     onActionClick = onAddRecurring
                 )
@@ -299,6 +322,8 @@ fun PlanScreen(
                         Text("Nuevo pago o ingreso recurrente")
                     }
                 }
+            }
+        }
             }
         }
     }

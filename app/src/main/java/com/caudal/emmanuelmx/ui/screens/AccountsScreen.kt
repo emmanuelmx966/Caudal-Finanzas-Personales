@@ -1,5 +1,10 @@
 package com.caudal.emmanuelmx.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +63,7 @@ import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
 import com.caudal.emmanuelmx.ui.components.SectionHeader
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
 import com.caudal.emmanuelmx.ui.components.StatusPill
+import com.caudal.emmanuelmx.ui.components.rememberReducedMotionEnabled
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
 import kotlin.math.abs
 
@@ -78,45 +86,61 @@ fun AccountsScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var debtStrategy by remember { mutableStateOf(DebtPayoffStrategy.AVALANCHE) }
     val semantics = CaudalThemeExtras.colors
+    val reducedMotion = rememberReducedMotionEnabled()
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        item {
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             CaudalBrandHeader(
                 displayName = data.profile.displayName,
                 onOpenProfile = onOpenProfile
             )
-        }
-        item {
             Text(
-                text = "Cuentas y Patrimonio",
+                text = stringResource(R.string.accounts_title),
                 style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() }
             )
-        }
-
-        item {
             SegmentedTabRow(
-                options = listOf("Cuentas", "Metas", "Deudas"),
+                options = listOf(
+                    stringResource(R.string.accounts_tab_accounts),
+                    stringResource(R.string.accounts_tab_goals),
+                    stringResource(R.string.accounts_tab_debts)
+                ),
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it }
             )
         }
 
-        when (selectedTab) {
-            0 -> {
-                item {
-                    EditorialCard {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                val ms = if (reducedMotion) 0 else 180
+                fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+            },
+            label = "accounts_tab_transition",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { activeTab ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                when (activeTab) {
+                    0 -> {
+                        item {
+                            EditorialCard {
                         Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("Activos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.overview_assets), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = FormatUtils.formatMoney(data.totalAssetsCents, data.currencySymbol, data.hideBalances),
                                         style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
@@ -124,7 +148,7 @@ fun AccountsScreen(
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("Pasivos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.accounts_liabilities), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
                                         text = FormatUtils.formatMoney(data.totalLiabilitiesCents, data.currencySymbol, data.hideBalances),
                                         style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
@@ -259,7 +283,7 @@ fun AccountsScreen(
                 }
                 item {
                     SectionHeader(
-                        title = "Metas de ahorro",
+                        title = stringResource(R.string.accounts_goals_header),
                         actionLabel = "+ Nueva",
                         onActionClick = onAddGoal
                     )
@@ -336,7 +360,7 @@ fun AccountsScreen(
                 }
                 item {
                     SectionHeader(
-                        title = "Deudas y préstamos",
+                        title = stringResource(R.string.accounts_debts_header),
                         actionLabel = "+ Nuevo",
                         onActionClick = onAddDebt
                     )
@@ -364,6 +388,8 @@ fun AccountsScreen(
                         )
                     }
                 }
+            }
+        }
             }
         }
     }

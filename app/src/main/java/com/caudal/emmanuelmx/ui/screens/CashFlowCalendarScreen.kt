@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,9 +48,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.caudal.emmanuelmx.R
 import com.caudal.emmanuelmx.data.CategoryCatalog
 import com.caudal.emmanuelmx.data.DayCashFlowProjection
 import com.caudal.emmanuelmx.data.FormatUtils
@@ -57,6 +63,7 @@ import com.caudal.emmanuelmx.data.RecurringBill
 import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
+import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
 import com.caudal.emmanuelmx.ui.theme.CoralAccent
 import com.caudal.emmanuelmx.ui.theme.EmeraldAccent
@@ -104,6 +111,7 @@ fun CashFlowCalendarScreen(
 
     val positiveDays = projections.values.count { it.isPositive }
     val negativeDays = projections.values.count { !it.isPositive }
+    val haptics = rememberCaudalHaptics()
 
     Column(
         modifier = modifier
@@ -121,17 +129,18 @@ fun CashFlowCalendarScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("calendar_back_button")) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Volver"
+                    contentDescription = stringResource(R.string.action_back)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Calendario de flujo",
+                    text = stringResource(R.string.calendar_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
-                    text = "Proyección diaria real y programada",
+                    text = stringResource(R.string.calendar_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -160,7 +169,7 @@ fun CashFlowCalendarScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(onClick = { onShiftMonth(-1) }) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Mes anterior")
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = stringResource(R.string.cd_previous_month))
                 }
                 Text(
                     text = FormatUtils.formatMonthLabel(monthKey),
@@ -168,7 +177,7 @@ fun CashFlowCalendarScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 IconButton(onClick = { onShiftMonth(1) }) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Mes siguiente")
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = stringResource(R.string.cd_next_month))
                 }
             }
         }
@@ -194,7 +203,7 @@ fun CashFlowCalendarScreen(
                     Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(EmeraldAccent))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "$positiveDays días en verde",
+                        text = stringResource(R.string.calendar_green_days, positiveDays),
                         style = MaterialTheme.typography.labelMedium,
                         color = CaudalThemeExtras.colors.income,
                         fontWeight = FontWeight.SemiBold
@@ -213,7 +222,7 @@ fun CashFlowCalendarScreen(
                     Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(CoralAccent))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "$negativeDays días en riesgo",
+                        text = stringResource(R.string.calendar_risk_days, negativeDays),
                         style = MaterialTheme.typography.labelMedium,
                         color = CaudalThemeExtras.colors.expense,
                         fontWeight = FontWeight.SemiBold
@@ -276,9 +285,19 @@ fun CashFlowCalendarScreen(
                                 else -> MaterialTheme.colorScheme.surfaceContainerLow
                             }
 
+                            val dayDesc = buildString {
+                                append("$dayNum: ")
+                                append(if (isPositive) "OK" else "Risk")
+                                if (proj != null && proj.scheduledRecurring.isNotEmpty()) {
+                                    append(", ${proj.scheduledRecurring.size} prog.")
+                                } else if (proj != null && proj.realTransactions.isNotEmpty()) {
+                                    append(", ${proj.realTransactions.size} mov.")
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .minimumInteractiveComponentSize()
                                     .aspectRatio(0.92f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(cellBg)
@@ -289,7 +308,13 @@ fun CashFlowCalendarScreen(
                                             RoundedCornerShape(14.dp)
                                         ) else Modifier
                                     )
-                                    .clickable { proj?.let { selectedDay = it } }
+                                    .clickable {
+                                        haptics.tap()
+                                        proj?.let { selectedDay = it }
+                                    }
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = dayDesc
+                                    }
                                     .padding(4.dp)
                                     .testTag("calendar_day_$dayNum"),
                                 horizontalAlignment = Alignment.CenterHorizontally,

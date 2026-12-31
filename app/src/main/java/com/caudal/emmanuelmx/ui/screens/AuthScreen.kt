@@ -56,6 +56,8 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -161,7 +163,8 @@ fun AuthScreen(
                 Text(
                     text = stringResource(R.string.auth_headline),
                     style = MaterialTheme.typography.displayMedium,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -268,7 +271,7 @@ fun AuthScreen(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Tus datos son privados y solo tú puedes acceder a ellos.",
+                        text = stringResource(R.string.auth_privacy_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

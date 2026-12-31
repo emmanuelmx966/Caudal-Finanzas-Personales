@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,20 +39,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.caudal.emmanuelmx.R
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.TransactionType
+import com.caudal.emmanuelmx.domain.InsightSeverity
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
 import com.caudal.emmanuelmx.ui.components.CashflowBarChart
 import com.caudal.emmanuelmx.ui.components.CategoryDonutChart
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
+import com.caudal.emmanuelmx.ui.components.CaudalStaggeredSection
 import com.caudal.emmanuelmx.ui.components.EditorialCard
 import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
 import com.caudal.emmanuelmx.ui.components.MonthlyExpenseHeatmap
 import com.caudal.emmanuelmx.ui.components.SavingsLineAreaChart
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
+import com.caudal.emmanuelmx.ui.components.StatusPill
+import com.caudal.emmanuelmx.ui.components.rememberReducedMotionEnabled
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
 
 @Composable
@@ -61,10 +68,12 @@ fun AnalyticsScreen(
     onExportCsv: () -> Unit,
     onExportPdf: () -> Unit,
     onOpenProfile: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    languageTag: String = "es"
 ) {
     val context = LocalContext.current
     val semantics = CaudalThemeExtras.colors
+    val reducedMotion = rememberReducedMotionEnabled()
     var periodOption by remember { mutableIntStateOf(0) } // 0 = Este mes, 1 = 3M, 2 = 6M, 3 = Todo
     var selectedExpenseKey by remember { mutableStateOf<String?>(null) }
 
@@ -97,7 +106,7 @@ fun AnalyticsScreen(
     val sixMonthSeries = remember(data.activeTransactions, data.selectedMonthKey) {
         data.lastSixMonthsSeries()
     }
-    val insights = remember(data) { data.buildInsights() }
+    val structuredInsights = remember(data, languageTag) { data.buildStructuredInsights(languageTag) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -117,9 +126,10 @@ fun AnalyticsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Análisis",
+                    text = stringResource(R.string.analytics_title),
                     style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
                 )
                 IconButton(
                     onClick = {
@@ -154,7 +164,7 @@ fun AnalyticsScreen(
                 ) {
                     Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Exportar CSV")
+                    Text(stringResource(R.string.analytics_export_csv))
                 }
                 OutlinedButton(
                     onClick = onExportPdf,
@@ -163,7 +173,7 @@ fun AnalyticsScreen(
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Reporte PDF")
+                    Text(stringResource(R.string.analytics_export_pdf))
                 }
             }
         }
@@ -171,7 +181,12 @@ fun AnalyticsScreen(
         // Period selector pill tabs (Stitch Analisis.html)
         item {
             SegmentedTabRow(
-                options = listOf("Mes", "3M", "6M", "Todo"),
+                options = listOf(
+                    stringResource(R.string.analytics_period_month),
+                    stringResource(R.string.analytics_period_3m),
+                    stringResource(R.string.analytics_period_6m),
+                    stringResource(R.string.analytics_period_all)
+                ),
                 selectedIndex = periodOption,
                 onSelect = {
                     periodOption = it
@@ -187,19 +202,19 @@ fun AnalyticsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 KpiCard(
-                    label = "Ingresos",
+                    label = stringResource(R.string.overview_income),
                     value = FormatUtils.formatCompactMoney(periodIncome, data.currencySymbol, data.hideBalances),
                     color = semantics.income,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
-                    label = "Gastos",
+                    label = stringResource(R.string.overview_expenses),
                     value = FormatUtils.formatCompactMoney(periodExpense, data.currencySymbol, data.hideBalances),
                     color = semantics.expense,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
-                    label = "Tasa ahorro",
+                    label = stringResource(R.string.analytics_savings_rate),
                     value = "$savingsRate%",
                     color = if (periodNet >= 0) semantics.income else semantics.expense,
                     modifier = Modifier.weight(1f)
@@ -207,21 +222,84 @@ fun AnalyticsScreen(
             }
         }
 
-        // Auto-insights card
-        if (insights.isNotEmpty()) {
+        // Smart structured insights card
+        if (structuredInsights.isNotEmpty()) {
             item {
-                EditorialCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Hallazgos del mes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        insights.forEach { text ->
-                            Text(
-                                text = "• $text",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                CaudalStaggeredSection(index = 1, reducedMotion = reducedMotion) {
+                    EditorialCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.analytics_insights_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.analytics_insights_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            structuredInsights.forEach { insight ->
+                                val (badgeContainer, badgeContent, severityLabel) = when (insight.severity) {
+                                    InsightSeverity.ALERT -> Triple(semantics.expenseContainer, semantics.expense, stringResource(R.string.a11y_severity_alert))
+                                    InsightSeverity.WARNING -> Triple(semantics.warningContainer, semantics.warning, stringResource(R.string.a11y_severity_warning))
+                                    InsightSeverity.POSITIVE -> Triple(semantics.incomeContainer, semantics.income, stringResource(R.string.a11y_severity_positive))
+                                    InsightSeverity.INFO -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, stringResource(R.string.a11y_severity_info))
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("analytics_insight_card_${insight.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            StatusPill(
+                                                text = severityLabel,
+                                                containerColor = badgeContainer,
+                                                contentColor = badgeContent
+                                            )
+                                            insight.metricLabel?.let { metric ->
+                                                StatusPill(
+                                                    text = metric,
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = insight.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = insight.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -230,48 +308,54 @@ fun AnalyticsScreen(
 
         // Cashflow 6-Month Chart
         item {
-            EditorialCard {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Flujo de caja (últimos 6 meses)",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Toca una barra o haz zoom para explorar cada mes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    CashflowBarChart(
-                        points = sixMonthSeries,
-                        currencySymbol = data.currencySymbol,
-                        hideBalances = data.hideBalances
-                    )
+            CaudalStaggeredSection(index = 2, reducedMotion = reducedMotion) {
+                EditorialCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = stringResource(R.string.analytics_cashflow_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = stringResource(R.string.analytics_cashflow_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        CashflowBarChart(
+                            points = sixMonthSeries,
+                            currencySymbol = data.currencySymbol,
+                            hideBalances = data.hideBalances
+                        )
+                    }
                 }
             }
         }
 
         // Cumulative Savings Line/Area Chart
         item {
-            EditorialCard {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Tendencia de ahorro acumulado",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Toca o desliza sobre la curva para ver el ahorro acumulado.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    SavingsLineAreaChart(
-                        points = sixMonthSeries,
-                        currencySymbol = data.currencySymbol,
-                        hideBalances = data.hideBalances
-                    )
+            CaudalStaggeredSection(index = 3, reducedMotion = reducedMotion) {
+                EditorialCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = stringResource(R.string.analytics_savings_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = stringResource(R.string.analytics_savings_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        SavingsLineAreaChart(
+                            points = sixMonthSeries,
+                            currencySymbol = data.currencySymbol,
+                            hideBalances = data.hideBalances
+                        )
+                    }
                 }
             }
         }
@@ -281,9 +365,10 @@ fun AnalyticsScreen(
             EditorialCard {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Mapa de calor diario (${FormatUtils.formatMonthLabel(data.selectedMonthKey)})",
+                        text = stringResource(R.string.analytics_heatmap_title, FormatUtils.formatMonthLabel(data.selectedMonthKey)),
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
                     )
                     Spacer(Modifier.height(12.dp))
                     MonthlyExpenseHeatmap(
@@ -301,9 +386,10 @@ fun AnalyticsScreen(
             EditorialCard {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Distribución de gastos",
+                        text = stringResource(R.string.analytics_donut_title),
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
                     )
                     if (expenseBreakdown.isEmpty()) {
                         EmptyStatePanel(
@@ -426,9 +512,10 @@ fun AnalyticsScreen(
             EditorialCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Resumen ejecutivo",
+                        text = stringResource(R.string.analytics_executive_summary),
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
                     )
                     InsightLine("Balance neto del periodo", FormatUtils.formatMoney(periodNet, data.currencySymbol, data.hideBalances, showSign = true))
                     InsightLine("Gasto promedio diario estimado", FormatUtils.formatMoney(avgDaily, data.currencySymbol, data.hideBalances))

@@ -325,50 +325,24 @@ data class FinanceDashboardData(
         }
     }
 
-    fun buildInsights(): List<String> {
-        val list = mutableListOf<String>()
-        val curTop = breakdownForMonths(TransactionType.EXPENSE, setOf(selectedMonthKey)).firstOrNull()
-        if (curTop != null) {
-            val prevSpent = spentForCategoryInMonth(curTop.categoryKey, previousMonthKey)
-            if (prevSpent > 0L) {
-                val pctDiff = (((curTop.totalCents - prevSpent).toDouble() / prevSpent.toDouble()) * 100.0).toInt()
-                if (abs(pctDiff) >= 5) {
-                    val word = if (pctDiff > 0) "más" else "menos"
-                    list.add("Has gastado un ${abs(pctDiff)}% $word en ${curTop.label} comparado con el mes anterior.")
-                }
-            } else {
-                list.add("Tu mayor gasto este mes es ${curTop.label} (${curTop.percentage.toInt()}% del total).")
-            }
-        }
-        val subs = monthlySubscriptionsEstimateCents
-        if (subs > 0L) {
-            list.add("Tus pagos recurrentes estimados suman ${FormatUtils.formatMoney(subs, currencySymbol)} al mes.")
-        }
-        val unusedCount = recurringBills.count { it.unused }
-        if (unusedCount > 0) {
-            list.add("Tienes $unusedCount suscripción(es) marcada(s) sin usar; considera cancelarlas.")
-        }
-        if (monthIncomeCents > 0L) {
-            val targetPct = profile.savingsGoalPct.toInt()
-            if (monthSavingsRatePct >= targetPct) {
-                list.add("¡Vas por buen camino! Tu tasa de ahorro ($monthSavingsRatePct%) cumple tu meta del $targetPct%.")
-            } else {
-                list.add("Tu tasa de ahorro actual es $monthSavingsRatePct% (meta configurada: $targetPct%).")
-            }
-        }
-        val soonCards = activeAccounts.filter { it.accountType == AccountType.CREDIT_CARD && it.paymentDueDay != null }
-        if (soonCards.isNotEmpty()) {
-            val today = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
-            soonCards.forEach { card ->
-                val due = card.paymentDueDay?.toInt() ?: return@forEach
-                val diff = due - today
-                if (diff in 0..3) {
-                    list.add("La tarjeta ${card.name} tiene pago próximo el día $due.")
-                }
-            }
-        }
-        return list
-    }
+    fun buildStructuredInsights(languageTag: String = "es"): List<com.caudal.emmanuelmx.domain.FinancialInsight> =
+        com.caudal.emmanuelmx.domain.FinancialInsightsEngine.generate(
+            accounts = accounts,
+            transactions = transactions,
+            budgets = budgets,
+            goals = goals,
+            recurringBills = recurringBills,
+            selectedMonthKey = selectedMonthKey,
+            currencySymbol = currencySymbol,
+            savingsGoalPct = profile.savingsGoalPct,
+            hideBalances = hideBalances,
+            categoryLabelProvider = { categoryLabel(it) },
+            liquidBalanceCents = liquidBalanceCents,
+            languageTag = languageTag
+        )
+
+    fun buildInsights(languageTag: String = "es"): List<String> =
+        buildStructuredInsights(languageTag).map { "${it.title}: ${it.message}" }
 
     fun buildShareReportText(): String {
         val sb = StringBuilder()
