@@ -6,7 +6,7 @@ import com.caudal.emmanuelmx.data.Debt
 import com.caudal.emmanuelmx.data.DebtDirection
 import com.caudal.emmanuelmx.data.DebtPayoffStrategy
 import com.caudal.emmanuelmx.data.ExportImportUtils
-import com.caudal.emmanuelmx.data.FinanceCalculations
+import com.caudal.emmanuelmx.domain.FinanceCalculations
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.ParsedCsvRow
 import com.caudal.emmanuelmx.data.RecurrenceFrequency
@@ -232,15 +232,43 @@ class FinanceLogicTest {
     }
 
     @Test
-    fun pinHashing_usesAdaptiveBcryptWithUniqueSalt() {
-        val h1 = SecurityPreferences.deriveBcryptHash("1234".toCharArray(), cost = 6)
-        val h2 = SecurityPreferences.deriveBcryptHash("1234".toCharArray(), cost = 6)
+    fun pinHashing_usesPbkdf2WithUniqueSaltAndTransparentMigration() {
+        val h1 = SecurityPreferences.encodePbkdf2Record(
+            pinChars = "1234".toCharArray(),
+            iterations = SecurityPreferences.PBKDF2_ITERATIONS_V3
+        )
+        val h2 = SecurityPreferences.encodePbkdf2Record(
+            pinChars = "1234".toCharArray(),
+            iterations = SecurityPreferences.PBKDF2_ITERATIONS_V3
+        )
 
-        assertTrue(h1.startsWith("\$2a\$"))
-        assertNotEquals(h1, h2) // Fresh CSPRNG salt per derivation
-        assertTrue(SecurityPreferences.verifyBcryptHash("1234".toCharArray(), h1))
-        assertTrue(SecurityPreferences.verifyBcryptHash("1234".toCharArray(), h2))
-        assertFalse(SecurityPreferences.verifyBcryptHash("4321".toCharArray(), h1))
+        assertNotEquals(h1, h2) // Fresh 32-byte CSPRNG salt per derivation
+        assertTrue(SecurityPreferences.verifyPbkdf2Record("1234".toCharArray(), h1, SecurityPreferences.PBKDF2_ITERATIONS_V3))
+        assertTrue(SecurityPreferences.verifyPbkdf2Record("1234".toCharArray(), h2, SecurityPreferences.PBKDF2_ITERATIONS_V3))
+        assertFalse(SecurityPreferences.verifyPbkdf2Record("4321".toCharArray(), h1, SecurityPreferences.PBKDF2_ITERATIONS_V3))
+        assertFalse(SecurityPreferences.verifyPbkdf2Record("1234".toCharArray(), "malformed_record", SecurityPreferences.PBKDF2_ITERATIONS_V3))
+
+        // Legacy pbkdf2_v2 (100,000 iterations) must verify and transparently upgrade to pbkdf2_v3 (310,000 iterations)
+        val legacyBody = SecurityPreferences.encodePbkdf2Record(
+            pinChars = "5678".toCharArray(),
+            iterations = SecurityPreferences.PBKDF2_ITERATIONS_V2
+        )
+        val legacyRecord = "${SecurityPreferences.HASH_SCHEME_V2}:$legacyBody"
+        assertTrue(SecurityPreferences.needsMigration(legacyRecord))
+
+        val (wrongOk, wrongMigrated) = SecurityPreferences.verifyAndMigratePlainRecord("0000".toCharArray(), legacyRecord)
+        assertFalse(wrongOk)
+        assertNull(wrongMigrated)
+
+        val (ok, upgraded) = SecurityPreferences.verifyAndMigratePlainRecord("5678".toCharArray(), legacyRecord)
+        assertTrue(ok)
+        assertNotNull(upgraded)
+        assertTrue(upgraded!!.startsWith("${SecurityPreferences.HASH_SCHEME_V3}:"))
+        assertFalse(SecurityPreferences.needsMigration(upgraded))
+
+        val (reOk, same) = SecurityPreferences.verifyAndMigratePlainRecord("5678".toCharArray(), upgraded)
+        assertTrue(reOk)
+        assertEquals(upgraded, same)
     }
 
     @Test
@@ -273,7 +301,10 @@ class FinanceLogicTest {
             subcategory: String?,
             tags: List<String>,
             recurringId: String?,
-            clientRequestId: String
+            clientRequestId: String,
+            originalCurrencyCode: String?,
+            originalAmountCents: Long?,
+            exchangeRate: Double?
         ): Result<Unit> {
             val key = existing?.id?.takeIf { it.isNotBlank() } ?: clientRequestId
             if (existing == null && store.containsKey(key)) {

@@ -41,4 +41,19 @@
     <string name="cd_add_transaction">Nuevo movimiento</string>
     <string name="cd_welcome_illustration">Ilustración editorial de flujo financiero</string>
     <string name="cd_empty_illustration">Cuaderno de planificación financiera vacío</string>
+
+    <!-- Widgets & Notificaciones -->
+    <string name="widget_name">Caudal — Resumen financiero</string>
+    <string name="widget_description">Saldo seguro del día, flujo diario y últimos movimientos desde tu pantalla de inicio.</string>
+    <string name="notif_channel_debts">Recordatorios de deudas</string>
+    <string name="notif_channel_recurring">Facturas recurrentes</string>
+    <string name="notif_channel_budgets">Alertas de presupuesto</string>
+    <string name="notif_channel_goals">Metas de ahorro</string>
+    <string name="notif_channel_safe_day">Día seguro sin gastos</string>
+
+    <!-- Fase 3: Multi-moneda, Drive cifrado e importación bancaria -->
+    <string name="action_refresh_fx">Actualizar tipos de cambio</string>
+    <string name="action_backup_drive">Respaldar cifrado en Drive</string>
+    <string name="action_restore_drive">Restaurar desde Drive</string>
+    <string name="action_import_statement">Importar extracto (OFX / QFX / CSV)</string>
 </resources>

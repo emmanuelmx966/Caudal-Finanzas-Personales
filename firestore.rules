@@ -95,6 +95,7 @@ service cloud.firestore {
              (!('paymentDueDay' in data) || (data.paymentDueDay is int && data.paymentDueDay >= 1 && data.paymentDueDay <= 31)) &&
              (!('investmentKind' in data) || (data.investmentKind is string && data.investmentKind.size() <= 40)) &&
              (!('linkedGoalId' in data) || isValidId(data.linkedGoalId)) &&
+             (!('currencyCode' in data) || isValidCurrencyCode(data.currencyCode)) &&
              (!('deleted' in data) || data.deleted is bool) &&
              (!('deletedAtMillis' in data) || isValidEpochMillis(data.deletedAtMillis)) &&
              (!('deletedAt' in data) || isValidTimestamp(data.deletedAt)) &&
@@ -115,6 +116,9 @@ service cloud.firestore {
              (!('feeCents' in data) || isValidCentsNonNegative(data.feeCents)) &&
              (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 40)) &&
              (!('tags' in data) || isValidBoundedStringList(data.tags, 10)) &&
+             (!('originalCurrencyCode' in data) || isValidCurrencyCode(data.originalCurrencyCode)) &&
+             (!('originalAmountCents' in data) || isValidCentsPositive(data.originalAmountCents)) &&
+             (!('exchangeRate' in data) || (data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 1000000)) &&
              (!('deleted' in data) || data.deleted is bool) &&
              (!('deletedAtMillis' in data) || isValidEpochMillis(data.deletedAtMillis)) &&
              (!('deletedAt' in data) || isValidTimestamp(data.deletedAt)) &&
@@ -227,14 +231,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(accountId) &&
                          incoming().keys().hasAll(['name', 'type', 'balanceCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'archived', 'referenceNumber', 'statementDay', 'paymentDueDay', 'investmentKind', 'linkedGoalId', 'deleted', 'deletedAtMillis', 'deletedAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'archived', 'referenceNumber', 'statementDay', 'paymentDueDay', 'investmentKind', 'linkedGoalId', 'currencyCode', 'deleted', 'deletedAtMillis', 'deletedAt', 'createdAt', 'updatedAt']) &&
                          isValidAccount(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(accountId) &&
                          isValidAccount(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'archived', 'referenceNumber', 'statementDay', 'paymentDueDay', 'investmentKind', 'linkedGoalId', 'deleted', 'deletedAtMillis', 'deletedAt', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'balanceCents', 'creditLimitCents', 'colorHex', 'iconKey', 'includedInNetWorth', 'archived', 'referenceNumber', 'statementDay', 'paymentDueDay', 'investmentKind', 'linkedGoalId', 'currencyCode', 'deleted', 'deletedAtMillis', 'deletedAt', 'updatedAt']);
 
         allow delete: if false;
       }
@@ -247,14 +251,14 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(transactionId) &&
                          incoming().keys().hasAll(['type', 'amountCents', 'categoryKey', 'accountId', 'note', 'dateMillis', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'feeCents', 'subcategory', 'tags', 'deleted', 'deletedAtMillis', 'deletedAt', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'feeCents', 'subcategory', 'tags', 'originalCurrencyCode', 'originalAmountCents', 'exchangeRate', 'deleted', 'deletedAtMillis', 'deletedAt', 'clientRequestId', 'createdAt', 'updatedAt']) &&
                          isValidTransaction(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(transactionId) &&
                          isValidTransaction(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'feeCents', 'subcategory', 'tags', 'deleted', 'deletedAtMillis', 'deletedAt', 'clientRequestId', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountCents', 'categoryKey', 'accountId', 'toAccountId', 'note', 'dateMillis', 'recurringId', 'feeCents', 'subcategory', 'tags', 'originalCurrencyCode', 'originalAmountCents', 'exchangeRate', 'deleted', 'deletedAtMillis', 'deletedAt', 'clientRequestId', 'updatedAt']);
 
         allow delete: if false;
       }

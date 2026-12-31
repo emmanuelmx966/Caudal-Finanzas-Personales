@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
   alias(libs.plugins.hilt.android)
+  id("jacoco")
 }
 
 val appVersionCode: Int = providers.gradleProperty("APP_VERSION_CODE").map(String::toInt).get()
@@ -130,10 +131,15 @@ dependencies {
   implementation(libs.hilt.android)
   ksp(libs.hilt.android.compiler)
   implementation(libs.androidx.hilt.navigation.compose)
-  implementation(libs.bcrypt)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.glance.appwidget)
+  implementation(libs.androidx.glance.material3)
+  implementation(libs.vico.compose.m3)
+  implementation(libs.vico.core)
+  implementation(libs.play.services.auth)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -155,4 +161,53 @@ dependencies {
 
 configurations.configureEach {
   resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:${libs.versions.kotlinMetadataJvm.get()}")
+}
+
+// JaCoCo coverage for pure domain logic & use cases (EPIC-002 Task 2.13)
+val domainCoverageExcludes = listOf(
+  "**/R.class",
+  "**/R$*.class",
+  "**/BuildConfig.*",
+  "**/Manifest*.*",
+  "**/*_Factory*",
+  "**/*_MembersInjector*",
+  "**/Hilt_*",
+  "**/*_HiltModules*",
+  "**/*\$DefaultImpls*"
+)
+
+val domainClassDirs = files(
+  layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes/com/caudal/emmanuelmx/domain")
+)
+val jacocoExecData = layout.buildDirectory.file("jacoco/testDebugUnitTest.exec")
+
+tasks.register<JacocoReport>("jacocoDomainReport") {
+  dependsOn("testDebugUnitTest")
+  group = "verification"
+  description = "Generates JaCoCo XML/HTML coverage reports for domain/ and domain/usecases/."
+  reports {
+    xml.required.set(true)
+    html.required.set(true)
+  }
+  classDirectories.setFrom(domainClassDirs.asFileTree.matching { exclude(domainCoverageExcludes) })
+  sourceDirectories.setFrom(files("src/main/java"))
+  executionData.setFrom(jacocoExecData)
+}
+
+tasks.register<JacocoCoverageVerification>("jacocoDomainCoverageVerification") {
+  dependsOn("testDebugUnitTest")
+  group = "verification"
+  description = "Enforces >=80% line coverage across domain/ and domain/usecases/."
+  classDirectories.setFrom(domainClassDirs.asFileTree.matching { exclude(domainCoverageExcludes) })
+  sourceDirectories.setFrom(files("src/main/java"))
+  executionData.setFrom(jacocoExecData)
+  violationRules {
+    rule {
+      limit {
+        counter = "LINE"
+        value = "COVEREDRATIO"
+        minimum = "0.80".toBigDecimal()
+      }
+    }
+  }
 }

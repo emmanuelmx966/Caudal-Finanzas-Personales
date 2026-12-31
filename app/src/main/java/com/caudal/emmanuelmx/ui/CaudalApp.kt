@@ -1,8 +1,14 @@
 package com.caudal.emmanuelmx.ui
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,14 +18,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Analytics
@@ -30,8 +39,10 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -48,7 +59,9 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +101,8 @@ import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
 import com.caudal.emmanuelmx.data.UiState
 import com.caudal.emmanuelmx.data.signOut
+import com.caudal.emmanuelmx.domain.ParsedStatementResult
+import com.caudal.emmanuelmx.notifications.NotificationPreferences
 import com.caudal.emmanuelmx.ui.components.DashboardSkeletonLoader
 import com.caudal.emmanuelmx.ui.components.GoalConfettiOverlay
 import com.caudal.emmanuelmx.ui.screens.AccountsScreen
@@ -102,6 +117,8 @@ import com.caudal.emmanuelmx.ui.sheets.BudgetEditorSheet
 import com.caudal.emmanuelmx.ui.sheets.CsvImportSheet
 import com.caudal.emmanuelmx.ui.sheets.CustomCategoryEditorSheet
 import com.caudal.emmanuelmx.ui.sheets.DebtEditorSheet
+import com.caudal.emmanuelmx.ui.sheets.DriveRestoreSheet
+import com.caudal.emmanuelmx.ui.sheets.EncryptedBackupDialog
 import com.caudal.emmanuelmx.ui.sheets.EnvelopeTransferSheet
 import com.caudal.emmanuelmx.ui.sheets.GoalEditorSheet
 import com.caudal.emmanuelmx.ui.sheets.PinSetupDialog
@@ -109,6 +126,11 @@ import com.caudal.emmanuelmx.ui.sheets.ProfileSettingsSheet
 import com.caudal.emmanuelmx.ui.sheets.QuickAmountActionSheet
 import com.caudal.emmanuelmx.ui.sheets.RecurringEditorSheet
 import com.caudal.emmanuelmx.ui.sheets.TransactionEditorSheet
+import com.caudal.emmanuelmx.ui.viewmodel.AccountsViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.DashboardViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.PlanningViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.SettingsViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.TransactionsViewModel
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -135,6 +157,8 @@ private val TopDestinations = listOf(
     NavDestination(Routes.ANALYTICS, R.string.nav_analytics, Icons.Rounded.Analytics, Icons.Outlined.Analytics)
 )
 
+private enum class PendingDriveAction { BACKUP, RESTORE }
+
 private sealed interface ActiveSheet {
     data class Transaction(val existing: TransactionRecord?, val initialType: TransactionType) : ActiveSheet
     data class AccountEdit(val existing: Account?) : ActiveSheet
@@ -146,14 +170,22 @@ private sealed interface ActiveSheet {
     data class DebtEdit(val existing: Debt?) : ActiveSheet
     data class DebtPay(val debt: Debt) : ActiveSheet
     data object CustomCategories : ActiveSheet
-    data class CsvImport(val rows: List<ParsedCsvRow>) : ActiveSheet
+    data class CsvImport(val result: ParsedStatementResult) : ActiveSheet
     data object PinSetup : ActiveSheet
     data object Profile : ActiveSheet
+    data class EncryptedDriveUpload(val accessToken: String) : ActiveSheet
+    data class DriveRestore(val accessToken: String) : ActiveSheet
+    data object ExportEncryptedLocal : ActiveSheet
+    data class ImportEncryptedLocal(val envelopeJson: String) : ActiveSheet
 }
 
 @Composable
 fun CaudalApp(
-    viewModel: FinanceViewModel,
+    dashboardViewModel: DashboardViewModel,
+    transactionsViewModel: TransactionsViewModel,
+    planningViewModel: PlanningViewModel,
+    accountsViewModel: AccountsViewModel,
+    settingsViewModel: SettingsViewModel,
     securitySettings: LocalSecuritySettings,
     onThemeModeChanged: (ThemeMode) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
@@ -164,19 +196,47 @@ fun CaudalApp(
     onUpdateFontScale: (String) -> Unit,
     onCompleteOnboarding: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val uiState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
+    val isBusy by dashboardViewModel.isBusy.collectAsStateWithLifecycle()
+    val isOnline by dashboardViewModel.isOnline.collectAsStateWithLifecycle()
+    val pendingSyncCount by dashboardViewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val notificationPrefs by settingsViewModel.notificationPreferences.collectAsStateWithLifecycle(
+        initialValue = NotificationPreferences()
+    )
+    val fxSnapshot by settingsViewModel.fxSnapshot.collectAsStateWithLifecycle()
+    val lastDriveBackupMillis by settingsViewModel.lastDriveBackupMillis.collectAsStateWithLifecycle(
+        initialValue = 0L
+    )
+    val driveBackups by settingsViewModel.driveBackups.collectAsStateWithLifecycle()
+    val isDriveBusy by settingsViewModel.isDriveBusy.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Permiso de notificaciones denegado. Puedes activarlo en Ajustes del sistema.")
+            }
+        }
+    }
+    val requestNotificationPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     var showConfetti by remember { mutableStateOf(false) }
     var confettiKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
+        dashboardViewModel.events.collect { event ->
             when (event) {
                 is FeedbackEvent.Message -> {
                     if (event.haptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -190,7 +250,7 @@ fun CaudalApp(
                         duration = SnackbarDuration.Long
                     )
                     if (res == SnackbarResult.ActionPerformed) {
-                        viewModel.restoreTransaction(event.tx)
+                        transactionsViewModel.restoreTransaction(event.tx)
                     }
                 }
                 is FeedbackEvent.GoalCompleted -> {
@@ -243,7 +303,7 @@ fun CaudalApp(
             if (!securitySettings.onboardingCompleted) {
                 OnboardingScreen(
                     hasAccounts = data.accounts.isNotEmpty(),
-                    onCreateBasicAccounts = { viewModel.createBasicAccounts() },
+                    onCreateBasicAccounts = { accountsViewModel.createBasicAccounts() },
                     onFinish = onCompleteOnboarding
                 )
                 return
@@ -253,6 +313,50 @@ fun CaudalApp(
             val backStackEntry by navController.currentBackStackEntryAsState()
             val currentRoute = backStackEntry?.destination?.route ?: Routes.OVERVIEW
             var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
+            var pendingDriveAction by remember { mutableStateOf<PendingDriveAction?>(null) }
+
+            val handleDriveToken: (String, PendingDriveAction) -> Unit = { token, action ->
+                when (action) {
+                    PendingDriveAction.BACKUP -> activeSheet = ActiveSheet.EncryptedDriveUpload(token)
+                    PendingDriveAction.RESTORE -> {
+                        settingsViewModel.loadDriveBackups(token)
+                        activeSheet = ActiveSheet.DriveRestore(token)
+                    }
+                }
+            }
+
+            val driveAuthLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartIntentSenderForResult()
+            ) { result ->
+                val activity = context as? Activity
+                val action = pendingDriveAction
+                pendingDriveAction = null
+                if (activity != null && action != null) {
+                    val token = settingsViewModel.extractDriveTokenFromIntent(activity, result.data)
+                    if (token != null) {
+                        handleDriveToken(token, action)
+                    }
+                }
+            }
+
+            val triggerDriveAuth: (PendingDriveAction) -> Unit = { action ->
+                val activity = context as? Activity
+                if (activity == null) {
+                    scope.launch { snackbarHostState.showSnackbar("No se pudo obtener la actividad para autorizar Drive.") }
+                } else {
+                    pendingDriveAction = action
+                    settingsViewModel.authorizeDrive(
+                        activity = activity,
+                        onNeedsResolution = { pendingIntent ->
+                            driveAuthLauncher.launch(IntentSenderRequest.Builder(pendingIntent).build())
+                        },
+                        onAuthorized = { token ->
+                            pendingDriveAction = null
+                            handleDriveToken(token, action)
+                        }
+                    )
+                }
+            }
 
             val csvPickerLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
@@ -261,14 +365,32 @@ fun CaudalApp(
                     runCatching {
                         context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                     }.onSuccess { content ->
-                        val parsed = ExportImportUtils.parseCsvForImport(content, data.activeTransactions)
-                        if (parsed.isEmpty()) {
-                            scope.launch { snackbarHostState.showSnackbar("No se encontraron filas válidas en el CSV.") }
+                        val parsed = ExportImportUtils.parseStatementForImport(content, data.activeTransactions)
+                        if (parsed.rows.isEmpty()) {
+                            scope.launch { snackbarHostState.showSnackbar("No se encontraron movimientos válidos en el archivo.") }
                         } else {
                             activeSheet = ActiveSheet.CsvImport(parsed)
                         }
                     }.onFailure {
-                        scope.launch { snackbarHostState.showSnackbar("No se pudo leer el archivo CSV.") }
+                        scope.launch { snackbarHostState.showSnackbar("No se pudo leer el archivo seleccionado.") }
+                    }
+                }
+            }
+
+            val caudalBackupPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    }.onSuccess { content ->
+                        if (content.isBlank()) {
+                            scope.launch { snackbarHostState.showSnackbar("El archivo de respaldo está vacío.") }
+                        } else {
+                            activeSheet = ActiveSheet.ImportEncryptedLocal(content)
+                        }
+                    }.onFailure {
+                        scope.launch { snackbarHostState.showSnackbar("No se pudo abrir el respaldo cifrado.") }
                     }
                 }
             }
@@ -398,31 +520,97 @@ fun CaudalApp(
                                 }
                             }
 
-                            Box(
+                            Column(
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                                contentAlignment = Alignment.TopCenter
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                NavHost(
-                                    navController = navController,
-                                    startDestination = Routes.OVERVIEW,
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .widthIn(max = 760.dp)
+                                AnimatedVisibility(visible = !isOnline || pendingSyncCount > 0) {
+                                    Surface(
+                                        color = if (!isOnline) {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiaryContainer
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("offline_sync_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (!isOnline) Icons.Rounded.CloudOff else Icons.Rounded.Sync,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = if (!isOnline) {
+                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                                    }
+                                                )
+                                                val bannerText = when {
+                                                    !isOnline && pendingSyncCount > 0 ->
+                                                        "Sin conexión · $pendingSyncCount pendientes de sincronizar"
+                                                    !isOnline ->
+                                                        "Modo sin conexión · Los cambios se guardarán localmente"
+                                                    else ->
+                                                        "$pendingSyncCount movimientos pendientes de sincronizar"
+                                                }
+                                                Text(
+                                                    text = bannerText,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (!isOnline) {
+                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                                    }
+                                                )
+                                            }
+                                            if (isOnline && pendingSyncCount > 0) {
+                                                TextButton(
+                                                    onClick = { dashboardViewModel.syncPendingNow() },
+                                                    modifier = Modifier.height(48.dp).testTag("sync_pending_now_btn")
+                                                ) {
+                                                    Text("Sincronizar")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    contentAlignment = Alignment.TopCenter
                                 ) {
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = Routes.OVERVIEW,
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .widthIn(max = 760.dp)
+                                    ) {
                                     composable(Routes.OVERVIEW) {
                                         OverviewScreen(
                                             data = data,
-                                            onToggleHideBalances = { viewModel.toggleHideBalances(data.hideBalances) },
+                                            onToggleHideBalances = { dashboardViewModel.toggleHideBalances(data.hideBalances) },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile },
                                             onQuickAddTransaction = { type ->
                                                 activeSheet = ActiveSheet.Transaction(null, type)
                                             },
                                             onAddGoal = { activeSheet = ActiveSheet.GoalEdit(null) },
                                             onAddAccount = { activeSheet = ActiveSheet.AccountEdit(null) },
-                                            onCreateBasicAccounts = { viewModel.createBasicAccounts() },
+                                            onCreateBasicAccounts = { accountsViewModel.createBasicAccounts() },
                                             onEditAccount = { activeSheet = ActiveSheet.AccountEdit(it) },
                                             onEditTransaction = { activeSheet = ActiveSheet.Transaction(it, it.transactionType) },
-                                            onPayRecurring = { viewModel.payRecurring(it) },
+                                            onPayRecurring = { dashboardViewModel.payRecurring(it) },
                                             onNavigateToTransactions = { navigateTo(Routes.TRANSACTIONS) },
                                             onNavigateToAccounts = { navigateTo(Routes.ACCOUNTS) },
                                             onNavigateToPlan = { navigateTo(Routes.PLAN) },
@@ -433,9 +621,9 @@ fun CaudalApp(
                                     composable(Routes.CALENDAR) {
                                         CashFlowCalendarScreen(
                                             data = data,
-                                            onShiftMonth = { viewModel.shiftMonth(it) },
+                                            onShiftMonth = { dashboardViewModel.shiftMonth(it) },
                                             onBack = { navController.popBackStack() },
-                                            onPayRecurring = { viewModel.payRecurring(it) },
+                                            onPayRecurring = { dashboardViewModel.payRecurring(it) },
                                             onTransactionClick = { activeSheet = ActiveSheet.Transaction(it, it.transactionType) }
                                         )
                                     }
@@ -443,13 +631,13 @@ fun CaudalApp(
                                     composable(Routes.TRANSACTIONS) {
                                         TransactionsScreen(
                                             data = data,
-                                            onPreviousMonth = { viewModel.shiftMonth(-1) },
-                                            onNextMonth = { viewModel.shiftMonth(1) },
-                                            onResetMonth = { viewModel.selectCurrentMonth() },
+                                            onPreviousMonth = { transactionsViewModel.shiftMonth(-1) },
+                                            onNextMonth = { transactionsViewModel.shiftMonth(1) },
+                                            onResetMonth = { transactionsViewModel.selectCurrentMonth() },
                                             onAddTransaction = { activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE) },
                                             onEditTransaction = { activeSheet = ActiveSheet.Transaction(it, it.transactionType) },
-                                            onRestoreTransaction = { viewModel.restoreTransaction(it) },
-                                            onPermanentDeleteTransaction = { viewModel.permanentlyDeleteTransaction(it) },
+                                            onRestoreTransaction = { transactionsViewModel.restoreTransaction(it) },
+                                            onPermanentDeleteTransaction = { transactionsViewModel.permanentlyDeleteTransaction(it) },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
                                     }
@@ -457,16 +645,16 @@ fun CaudalApp(
                                     composable(Routes.PLAN) {
                                         PlanScreen(
                                             data = data,
-                                            onPreviousMonth = { viewModel.shiftMonth(-1) },
-                                            onNextMonth = { viewModel.shiftMonth(1) },
-                                            onResetMonth = { viewModel.selectCurrentMonth() },
+                                            onPreviousMonth = { planningViewModel.shiftMonth(-1) },
+                                            onNextMonth = { planningViewModel.shiftMonth(1) },
+                                            onResetMonth = { planningViewModel.selectCurrentMonth() },
                                             onAddBudget = { activeSheet = ActiveSheet.BudgetEdit(null) },
                                             onEditBudget = { activeSheet = ActiveSheet.BudgetEdit(it) },
                                             onOpenEnvelopeTransfer = { activeSheet = ActiveSheet.EnvelopeTransfer },
                                             onAddRecurring = { activeSheet = ActiveSheet.RecurringEdit(null) },
                                             onEditRecurring = { activeSheet = ActiveSheet.RecurringEdit(it) },
-                                            onPayRecurring = { viewModel.payRecurring(it) },
-                                            onToggleRecurringUnused = { viewModel.toggleRecurringUnused(it) },
+                                            onPayRecurring = { planningViewModel.payRecurring(it) },
+                                            onToggleRecurringUnused = { planningViewModel.toggleRecurringUnused(it) },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
                                     }
@@ -476,8 +664,8 @@ fun CaudalApp(
                                             data = data,
                                             onAddAccount = { activeSheet = ActiveSheet.AccountEdit(null) },
                                             onEditAccount = { activeSheet = ActiveSheet.AccountEdit(it) },
-                                            onRestoreAccount = { viewModel.setAccountArchived(it.id, false) },
-                                            onCreateBasicAccounts = { viewModel.createBasicAccounts() },
+                                            onRestoreAccount = { accountsViewModel.setAccountArchived(it.id, false) },
+                                            onCreateBasicAccounts = { accountsViewModel.createBasicAccounts() },
                                             onAddGoal = { activeSheet = ActiveSheet.GoalEdit(null) },
                                             onEditGoal = { activeSheet = ActiveSheet.GoalEdit(it) },
                                             onContributeGoal = { activeSheet = ActiveSheet.GoalContribute(it) },
@@ -504,6 +692,7 @@ fun CaudalApp(
                                             },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile }
                                         )
+                                        }
                                     }
                                 }
                             }
@@ -529,17 +718,21 @@ fun CaudalApp(
                         customCategories = data.customCategories,
                         existingTags = data.allAvailableTags,
                         currencySymbol = data.currencySymbol,
+                        profileCurrencyCode = data.profile.currencyCode,
+                        fxRates = data.fxSnapshot.usdRates,
                         isBusy = isBusy,
-                        onSave = { type, amountCents, categoryKey, accountId, toAccountId, note, dateMillis, feeCents, subcategory, tags, clientReqId ->
-                            viewModel.saveTransaction(
+                        historyTransactions = data.activeTransactions,
+                        onSave = { type, amountCents, categoryKey, accountId, toAccountId, note, dateMillis, feeCents, subcategory, tags, clientReqId, origCur, origAmt, fxRate ->
+                            transactionsViewModel.saveTransaction(
                                 sheet.existing, type, amountCents, categoryKey, accountId, toAccountId,
-                                note, dateMillis, feeCents, subcategory, tags, clientReqId
+                                note, dateMillis, feeCents, subcategory, tags, clientReqId,
+                                origCur, origAmt, fxRate
                             )
                             activeSheet = null
                         },
                         onDelete = sheet.existing?.let { tx ->
                             {
-                                viewModel.softDeleteTransactionWithUndo(tx)
+                                transactionsViewModel.softDeleteTransactionWithUndo(tx)
                                 activeSheet = null
                             }
                         },
@@ -554,22 +747,23 @@ fun CaudalApp(
                         hasTransactions = hasTx,
                         goals = data.goals,
                         currencySymbol = data.currencySymbol,
-                        onSave = { name, type, balanceCents, creditLimitCents, colorHex, iconKey, included, refNum, stmtDay, payDay, invKind, linkedGoal ->
-                            viewModel.saveAccount(
+                        profileCurrencyCode = data.profile.currencyCode,
+                        onSave = { name, type, balanceCents, creditLimitCents, colorHex, iconKey, included, refNum, stmtDay, payDay, invKind, linkedGoal, currencyCode ->
+                            accountsViewModel.saveAccount(
                                 sheet.existing?.id, name, type, balanceCents, creditLimitCents, colorHex,
-                                iconKey, included, refNum, stmtDay, payDay, invKind, linkedGoal
+                                iconKey, included, refNum, stmtDay, payDay, invKind, linkedGoal, currencyCode
                             )
                             activeSheet = null
                         },
                         onToggleArchive = sheet.existing?.let { acc ->
                             { archive ->
-                                viewModel.setAccountArchived(acc.id, archive)
+                                accountsViewModel.setAccountArchived(acc.id, archive)
                                 activeSheet = null
                             }
                         },
                         onDelete = sheet.existing?.let { acc ->
                             {
-                                viewModel.deleteAccount(acc.id)
+                                accountsViewModel.deleteAccount(acc.id)
                                 activeSheet = null
                             }
                         },
@@ -584,7 +778,7 @@ fun CaudalApp(
                         customCategories = data.customCategories,
                         currencySymbol = data.currencySymbol,
                         onSave = { categoryKey, limitCents, thresholdPct, rollover ->
-                            viewModel.saveBudget(
+                            planningViewModel.saveBudget(
                                 sheet.existing?.id, categoryKey, limitCents,
                                 sheet.existing?.monthKey ?: data.selectedMonthKey, thresholdPct, rollover
                             )
@@ -592,7 +786,7 @@ fun CaudalApp(
                         },
                         onDelete = sheet.existing?.let { b ->
                             {
-                                viewModel.deleteBudget(b.id)
+                                planningViewModel.deleteBudget(b.id)
                                 activeSheet = null
                             }
                         },
@@ -605,7 +799,7 @@ fun CaudalApp(
                         data = data,
                         onDismiss = { activeSheet = null },
                         onTransfer = { from, to, amountCents ->
-                            viewModel.transferBetweenBudgets(from, to, amountCents)
+                            planningViewModel.transferBetweenBudgets(from, to, amountCents)
                         }
                     )
                 }
@@ -617,7 +811,7 @@ fun CaudalApp(
                         customCategories = data.customCategories,
                         currencySymbol = data.currencySymbol,
                         onSave = { title, type, amountCents, categoryKey, accountId, freq, nextDue, active, unused ->
-                            viewModel.saveRecurring(
+                            planningViewModel.saveRecurring(
                                 sheet.existing?.id, title, type, amountCents, categoryKey,
                                 accountId, freq, nextDue, active, unused
                             )
@@ -625,7 +819,7 @@ fun CaudalApp(
                         },
                         onDelete = sheet.existing?.let { r ->
                             {
-                                viewModel.deleteRecurring(r.id)
+                                planningViewModel.deleteRecurring(r.id)
                                 activeSheet = null
                             }
                         },
@@ -639,12 +833,12 @@ fun CaudalApp(
                         accounts = data.activeAccounts,
                         currencySymbol = data.currencySymbol,
                         onSave = { name, target, current, date, color, icon, accountId, priority ->
-                            viewModel.saveGoal(sheet.existing?.id, name, target, current, date, color, icon, accountId, priority)
+                            planningViewModel.saveGoal(sheet.existing?.id, name, target, current, date, color, icon, accountId, priority)
                             activeSheet = null
                         },
                         onDelete = sheet.existing?.let { g ->
                             {
-                                viewModel.deleteGoal(g.id)
+                                planningViewModel.deleteGoal(g.id)
                                 activeSheet = null
                             }
                         },
@@ -661,7 +855,7 @@ fun CaudalApp(
                         currencySymbol = data.currencySymbol,
                         accountLabel = "Cuenta de origen",
                         onConfirm = { amount, accountId ->
-                            viewModel.contributeToGoal(sheet.goal, amount, accountId)
+                            planningViewModel.contributeToGoal(sheet.goal, amount, accountId)
                             activeSheet = null
                         },
                         onDismiss = { activeSheet = null }
@@ -673,12 +867,12 @@ fun CaudalApp(
                         existing = sheet.existing,
                         currencySymbol = data.currencySymbol,
                         onSave = { name, dir, total, remaining, interest, intType, minPay, dueDay, counterparty ->
-                            viewModel.saveDebt(sheet.existing?.id, name, dir, total, remaining, interest, intType, minPay, dueDay, counterparty)
+                            planningViewModel.saveDebt(sheet.existing?.id, name, dir, total, remaining, interest, intType, minPay, dueDay, counterparty)
                             activeSheet = null
                         },
                         onDelete = sheet.existing?.let { d ->
                             {
-                                viewModel.deleteDebt(d.id)
+                                planningViewModel.deleteDebt(d.id)
                                 activeSheet = null
                             }
                         },
@@ -695,7 +889,7 @@ fun CaudalApp(
                         currencySymbol = data.currencySymbol,
                         accountLabel = "Cuenta vinculada",
                         onConfirm = { amount, accountId ->
-                            viewModel.recordDebtPayment(sheet.debt, amount, accountId)
+                            planningViewModel.recordDebtPayment(sheet.debt, amount, accountId)
                             activeSheet = null
                         },
                         onDismiss = { activeSheet = null }
@@ -707,20 +901,21 @@ fun CaudalApp(
                         customCategories = data.customCategories,
                         onDismiss = { activeSheet = null },
                         onSave = { id, name, type, colorHex, iconKey, subcategories ->
-                            viewModel.saveCustomCategory(id, name, type, colorHex, iconKey, subcategories)
+                            planningViewModel.saveCustomCategory(id, name, type, colorHex, iconKey, subcategories)
                         },
-                        onDelete = { viewModel.deleteCustomCategory(it) }
+                        onDelete = { planningViewModel.deleteCustomCategory(it) }
                     )
                 }
 
                 is ActiveSheet.CsvImport -> {
                     CsvImportSheet(
-                        rows = sheet.rows,
+                        statementResult = sheet.result,
                         accounts = data.activeAccounts,
                         currencySymbol = data.currencySymbol,
+                        profileCurrencyCode = data.profile.currencyCode,
                         onDismiss = { activeSheet = null },
                         onConfirmImport = { accountId, rows ->
-                            viewModel.importCsvRows(accountId, rows)
+                            transactionsViewModel.importCsvRows(accountId, rows)
                         }
                     )
                 }
@@ -738,15 +933,15 @@ fun CaudalApp(
                     ProfileSettingsSheet(
                         profile = data.profile,
                         securitySettings = securitySettings,
-                        onUpdateDisplayName = { viewModel.updateDisplayName(it) },
-                        onUpdateCurrency = { viewModel.updateCurrency(it) },
+                        onUpdateDisplayName = { settingsViewModel.updateDisplayName(it) },
+                        onUpdateCurrency = { settingsViewModel.updateCurrency(it) },
                         onUpdateTheme = {
-                            viewModel.updateThemeMode(it)
+                            settingsViewModel.updateThemeMode(it)
                             onThemeModeChanged(it)
                         },
-                        onUpdateDateFormat = { viewModel.updateDateFormat(it) },
-                        onUpdateFirstDay = { viewModel.updateFirstDay(it) },
-                        onUpdateSavingsGoalPct = { viewModel.updateSavingsGoalPct(it) },
+                        onUpdateDateFormat = { settingsViewModel.updateDateFormat(it) },
+                        onUpdateFirstDay = { settingsViewModel.updateFirstDay(it) },
+                        onUpdateSavingsGoalPct = { settingsViewModel.updateSavingsGoalPct(it) },
                         onUpdateFontScale = onUpdateFontScale,
                         onToggleBiometric = onToggleBiometric,
                         onOpenPinSetup = { activeSheet = ActiveSheet.PinSetup },
@@ -769,7 +964,7 @@ fun CaudalApp(
                             }
                         },
                         onImportCsv = {
-                            csvPickerLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain"))
+                            csvPickerLauncher.launch(arrayOf("*/*"))
                         },
                         onShareReport = {
                             val sendIntent = Intent().apply {
@@ -779,11 +974,86 @@ fun CaudalApp(
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Compartir reporte financiero"))
                         },
-                        onDeleteAllData = { viewModel.deleteAllUserData() },
+                        onDeleteAllData = { settingsViewModel.deleteAllUserData() },
                         onSignOut = {
                             signOut(credentialManager = credentialManager, scope = scope)
                         },
+                        notificationPrefs = notificationPrefs,
+                        onUpdateNotificationPrefs = { settingsViewModel.updateNotificationPreferences(it) },
+                        onRequestNotificationPermission = requestNotificationPermission,
+                        fxSnapshot = fxSnapshot,
+                        lastDriveBackupMillis = lastDriveBackupMillis,
+                        isDriveBusy = isDriveBusy,
+                        onRefreshExchangeRates = { settingsViewModel.refreshExchangeRates() },
+                        onBackupToDrive = {
+                            activeSheet = null
+                            triggerDriveAuth(PendingDriveAction.BACKUP)
+                        },
+                        onRestoreFromDrive = {
+                            activeSheet = null
+                            triggerDriveAuth(PendingDriveAction.RESTORE)
+                        },
+                        onExportEncryptedFile = {
+                            activeSheet = ActiveSheet.ExportEncryptedLocal
+                        },
+                        onImportEncryptedFile = {
+                            activeSheet = null
+                            caudalBackupPickerLauncher.launch(arrayOf("*/*"))
+                        },
                         onDismiss = { activeSheet = null }
+                    )
+                }
+
+                is ActiveSheet.EncryptedDriveUpload -> {
+                    EncryptedBackupDialog(
+                        title = "Respaldar en Google Drive",
+                        subtitle = "Cifraremos tus datos con AES-256-GCM antes de subirlos. Usa una contraseña propia de al menos 8 caracteres (nunca tu PIN de 4 dígitos).",
+                        confirmLabel = "Cifrar y subir",
+                        requireConfirmation = true,
+                        onDismiss = { activeSheet = null },
+                        onConfirm = { passphrase ->
+                            settingsViewModel.uploadEncryptedBackupToDrive(sheet.accessToken, data, passphrase)
+                        }
+                    )
+                }
+
+                is ActiveSheet.DriveRestore -> {
+                    DriveRestoreSheet(
+                        backups = driveBackups,
+                        isBusy = isDriveBusy,
+                        onRefresh = { settingsViewModel.loadDriveBackups(sheet.accessToken) },
+                        onRestore = { fileId, passphrase ->
+                            settingsViewModel.restoreFromDriveBackup(sheet.accessToken, fileId, passphrase)
+                        },
+                        onDismiss = { activeSheet = null }
+                    )
+                }
+
+                ActiveSheet.ExportEncryptedLocal -> {
+                    EncryptedBackupDialog(
+                        title = "Exportar archivo cifrado (.caudal)",
+                        subtitle = "Genera una copia local cifrada con AES-256-GCM. Guarda esta contraseña en un lugar seguro; no se puede recuperar.",
+                        confirmLabel = "Cifrar y compartir",
+                        requireConfirmation = true,
+                        onDismiss = { activeSheet = null },
+                        onConfirm = { passphrase ->
+                            ExportImportUtils.exportEncryptedBackupFile(context, data, passphrase).onFailure {
+                                scope.launch { snackbarHostState.showSnackbar("No se pudo generar el respaldo cifrado.") }
+                            }
+                        }
+                    )
+                }
+
+                is ActiveSheet.ImportEncryptedLocal -> {
+                    EncryptedBackupDialog(
+                        title = "Restaurar respaldo cifrado",
+                        subtitle = "Ingresa la contraseña maestra con la que creaste este archivo .caudal.",
+                        confirmLabel = "Descifrar y restaurar",
+                        requireConfirmation = false,
+                        onDismiss = { activeSheet = null },
+                        onConfirm = { passphrase ->
+                            settingsViewModel.restoreFromLocalEncryptedEnvelope(sheet.envelopeJson, passphrase)
+                        }
                     )
                 }
 

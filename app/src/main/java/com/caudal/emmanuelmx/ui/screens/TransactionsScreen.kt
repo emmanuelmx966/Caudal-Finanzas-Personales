@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
+import com.caudal.emmanuelmx.domain.TransactionFilterCriteria
+import com.caudal.emmanuelmx.domain.TransactionSearchEngine
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
 import com.caudal.emmanuelmx.ui.components.EditorialCard
@@ -78,42 +84,104 @@ fun TransactionsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedTypeFilter by remember { mutableStateOf<TransactionType?>(null) }
     var selectedAccountFilter by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
     var selectedTagFilter by remember { mutableStateOf<String?>(null) }
+    var minAmountInput by remember { mutableStateOf("") }
+    var maxAmountInput by remember { mutableStateOf("") }
+    var featuredOnly by remember { mutableStateOf(false) }
+    var showAmountFilterDialog by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf(TxSortOrder.DATE_DESC) }
     var calendarMode by remember { mutableStateOf(false) }
     var sectionTab by remember { mutableIntStateOf(0) } // 0 = Activos, 1 = Papelera
     val semantics = CaudalThemeExtras.colors
 
+    val unusualIds = remember(data.activeTransactions) {
+        TransactionSearchEngine.findUnusualTransactionIds(data.activeTransactions)
+    }
+
+    val criteria = remember(
+        searchQuery, selectedTypeFilter, selectedAccountFilter,
+        selectedCategoryFilter, selectedTagFilter, minAmountInput, maxAmountInput, featuredOnly
+    ) {
+        TransactionFilterCriteria(
+            query = searchQuery,
+            type = selectedTypeFilter,
+            accountId = selectedAccountFilter,
+            categoryKey = selectedCategoryFilter,
+            tag = selectedTagFilter,
+            minAmountCents = FormatUtils.parseAmountToCents(minAmountInput),
+            maxAmountCents = FormatUtils.parseAmountToCents(maxAmountInput),
+            featuredOnly = featuredOnly
+        )
+    }
+
     val filteredTransactions = remember(
         data.monthTransactions,
         data.customCategories,
-        searchQuery,
-        selectedTypeFilter,
-        selectedAccountFilter,
-        selectedTagFilter,
-        sortOrder
+        criteria,
+        sortOrder,
+        unusualIds
     ) {
-        val base = data.monthTransactions.filter { tx ->
-            val matchesType = selectedTypeFilter == null || tx.transactionType == selectedTypeFilter
-            val matchesAccount = selectedAccountFilter == null ||
-                tx.accountId == selectedAccountFilter || tx.toAccountId == selectedAccountFilter
-            val matchesTag = selectedTagFilter == null || tx.tags.contains(selectedTagFilter)
-            val catLabel = data.categoryLabel(tx.categoryKey)
-            val amountStr = FormatUtils.centsToInputString(tx.amountCents)
-            val matchesQuery = searchQuery.isBlank() ||
-                tx.note.contains(searchQuery, ignoreCase = true) ||
-                catLabel.contains(searchQuery, ignoreCase = true) ||
-                amountStr.contains(searchQuery, ignoreCase = true) ||
-                tx.tags.any { it.contains(searchQuery, ignoreCase = true) } ||
-                (data.accountById(tx.accountId)?.name?.contains(searchQuery, ignoreCase = true) == true)
-            matchesType && matchesAccount && matchesTag && matchesQuery
-        }
+        val base = TransactionSearchEngine.filter(
+            transactions = data.monthTransactions,
+            criteria = criteria,
+            categoryLabelProvider = { data.categoryLabel(it) },
+            accountNameProvider = { data.accountById(it)?.name.orEmpty() },
+            unusualIds = unusualIds
+        )
         when (sortOrder) {
             TxSortOrder.DATE_DESC -> base.sortedByDescending { it.dateMillis }
             TxSortOrder.AMOUNT_DESC -> base.sortedByDescending { it.amountCents }
             TxSortOrder.AMOUNT_ASC -> base.sortedBy { it.amountCents }
             TxSortOrder.CATEGORY -> base.sortedBy { data.categoryLabel(it.categoryKey) }
         }
+    }
+
+    val availableCategories = remember(data.monthTransactions) {
+        data.monthTransactions.map { it.categoryKey }.distinct().sortedBy { data.categoryLabel(it) }
+    }
+
+    if (showAmountFilterDialog) {
+        var draftMin by remember { mutableStateOf(minAmountInput) }
+        var draftMax by remember { mutableStateOf(maxAmountInput) }
+        AlertDialog(
+            onDismissRequest = { showAmountFilterDialog = false },
+            title = { Text("Filtrar por monto (${data.currencySymbol})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftMin,
+                        onValueChange = { draftMin = it },
+                        label = { Text("Monto mínimo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = draftMax,
+                        onValueChange = { draftMax = it },
+                        label = { Text("Monto máximo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    minAmountInput = draftMin.trim()
+                    maxAmountInput = draftMax.trim()
+                    showAmountFilterDialog = false
+                }) { Text("Aplicar") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    minAmountInput = ""
+                    maxAmountInput = ""
+                    showAmountFilterDialog = false
+                }) { Text("Limpiar") }
+            }
+        )
     }
 
     val groupedByDay = remember(filteredTransactions, sortOrder) {
@@ -340,6 +408,24 @@ fun TransactionsScreen(
                 }
                 item {
                     FilterChip(
+                        selected = featuredOnly,
+                        onClick = { featuredOnly = !featuredOnly },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                        label = { Text("Destacadas") },
+                        modifier = Modifier.testTag("tx_featured_chip")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = minAmountInput.isNotBlank() || maxAmountInput.isNotBlank(),
+                        onClick = { showAmountFilterDialog = true },
+                        leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                        label = { Text("Monto") },
+                        modifier = Modifier.testTag("tx_amount_filter_chip")
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = sortOrder != TxSortOrder.DATE_DESC,
                         onClick = {
                             val nextIdx = (TxSortOrder.entries.indexOf(sortOrder) + 1) % TxSortOrder.entries.size
@@ -348,13 +434,38 @@ fun TransactionsScreen(
                         label = { Text("Orden: ${sortOrder.label}") }
                     )
                 }
+                if (criteria.hasAnyFilter) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                searchQuery = ""
+                                selectedTypeFilter = null
+                                selectedAccountFilter = null
+                                selectedCategoryFilter = null
+                                selectedTagFilter = null
+                                minAmountInput = ""
+                                maxAmountInput = ""
+                                featuredOnly = false
+                            },
+                            label = { Text("Limpiar (${criteria.activeFilterCount})") }
+                        )
+                    }
+                }
             }
         }
 
-        // Account & Tag Filter Chips
-        if (data.activeAccounts.size > 1 || data.allAvailableTags.isNotEmpty()) {
+        // Category, Account & Tag Filter Chips
+        if (availableCategories.isNotEmpty() || data.activeAccounts.size > 1 || data.allAvailableTags.isNotEmpty()) {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(availableCategories, key = { "cat_$it" }) { catKey ->
+                        FilterChip(
+                            selected = selectedCategoryFilter == catKey,
+                            onClick = { selectedCategoryFilter = if (selectedCategoryFilter == catKey) null else catKey },
+                            label = { Text(data.categoryLabel(catKey)) }
+                        )
+                    }
                     items(data.activeAccounts, key = { "acc_${it.id}" }) { acc ->
                         FilterChip(
                             selected = selectedAccountFilter == acc.id,
@@ -377,12 +488,12 @@ fun TransactionsScreen(
             item {
                 EditorialCard {
                     EmptyStatePanel(
-                        title = if (searchQuery.isNotBlank() || selectedTypeFilter != null || selectedAccountFilter != null || selectedTagFilter != null) {
+                        title = if (criteria.hasAnyFilter) {
                             "Sin resultados"
                         } else {
                             "Sin movimientos este mes"
                         },
-                        message = if (searchQuery.isNotBlank() || selectedTypeFilter != null || selectedAccountFilter != null || selectedTagFilter != null) {
+                        message = if (criteria.hasAnyFilter) {
                             "Prueba cambiando los filtros o el término de búsqueda."
                         } else {
                             "Registra ingresos, gastos o transferencias para llevar un historial preciso."

@@ -53,6 +53,41 @@ object InfrastructureModule {
     fun provideSecurityPreferences(
         @ApplicationContext context: Context
     ): SecurityPreferences = SecurityPreferences(context)
+
+    @Provides
+    @Singleton
+    fun provideConnectivityObserver(
+        @ApplicationContext context: Context
+    ): com.caudal.emmanuelmx.data.ConnectivityObserver =
+        com.caudal.emmanuelmx.data.ConnectivityObserver(context)
+
+    @Provides
+    @Singleton
+    fun provideOfflineSyncQueue(
+        @ApplicationContext context: Context
+    ): com.caudal.emmanuelmx.data.OfflineSyncQueue =
+        com.caudal.emmanuelmx.data.OfflineSyncQueue(context)
+
+    @Provides
+    @Singleton
+    fun provideNotificationStore(
+        @ApplicationContext context: Context
+    ): com.caudal.emmanuelmx.notifications.NotificationStore =
+        com.caudal.emmanuelmx.notifications.NotificationStore(context)
+
+    @Provides
+    @Singleton
+    fun provideExchangeRateStore(
+        @ApplicationContext context: Context
+    ): com.caudal.emmanuelmx.data.ExchangeRateStore =
+        com.caudal.emmanuelmx.data.ExchangeRateStore(context)
+
+    @Provides
+    @Singleton
+    fun provideGoogleDriveBackupService(
+        @ApplicationContext context: Context
+    ): com.caudal.emmanuelmx.data.GoogleDriveBackupService =
+        com.caudal.emmanuelmx.data.GoogleDriveBackupService(context)
 }
 
 /**

@@ -49,6 +49,16 @@ jobs:
       - name: Run unit & Robolectric tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
+      - name: Verify domain coverage >= 80% (JaCoCo)
+        run: ./gradlew :app:jacocoDomainReport :app:jacocoDomainCoverageVerification --no-daemon
+
+      - name: Upload domain coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: caudal-v${{ steps.app_version.outputs.name }}-domain-coverage
+          path: app/build/reports/jacoco/jacocoDomainReport/
+          if-no-files-found: warn
+
       - name: Run Android Lint static analysis
         run: ./gradlew :app:lintDebug --no-daemon
 

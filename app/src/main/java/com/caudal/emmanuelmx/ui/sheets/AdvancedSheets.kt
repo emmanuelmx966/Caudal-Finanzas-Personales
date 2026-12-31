@@ -20,11 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -59,9 +63,12 @@ import com.caudal.emmanuelmx.data.Account
 import com.caudal.emmanuelmx.data.Budget
 import com.caudal.emmanuelmx.data.CategoryCatalog
 import com.caudal.emmanuelmx.data.CustomCategory
+import com.caudal.emmanuelmx.data.DriveBackupFile
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.ParsedCsvRow
 import com.caudal.emmanuelmx.data.TransactionType
+import com.caudal.emmanuelmx.domain.EncryptedBackupCrypto
+import com.caudal.emmanuelmx.domain.ParsedStatementResult
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -400,15 +407,17 @@ fun CustomCategoryEditorSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CsvImportSheet(
-    rows: List<ParsedCsvRow>,
+    statementResult: ParsedStatementResult,
     accounts: List<Account>,
     currencySymbol: String,
+    profileCurrencyCode: String = "USD",
     onDismiss: () -> Unit,
     onConfirmImport: (accountId: String, selectedRows: List<ParsedCsvRow>) -> Unit
 ) {
+    val rows = statementResult.rows
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedAccount by remember { mutableStateOf(accounts.firstOrNull()) }
     var expandAcc by remember { mutableStateOf(false) }
@@ -429,19 +438,46 @@ fun CsvImportSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Importar CSV", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Importar estado de cuenta", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Cerrar") }
             }
 
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = statementResult.format.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (!statementResult.detectedBank.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = statementResult.detectedBank,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
             Text(
-                text = "${rows.size} filas detectadas · $duplicatesCount posibles duplicados.",
+                text = "${rows.size} movimientos detectados · $duplicatesCount duplicados por FITID/referencia.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (accounts.isEmpty()) {
                 Text("Primero crea una cuenta para asignar los movimientos.", color = MaterialTheme.colorScheme.error)
-                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Entendido") }
+                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Entendido") }
             } else {
                 ExposedDropdownMenuBox(expanded = expandAcc, onExpandedChange = { expandAcc = it }) {
                     OutlinedTextField(
@@ -455,7 +491,7 @@ fun CsvImportSheet(
                     ExposedDropdownMenu(expanded = expandAcc, onDismissRequest = { expandAcc = false }) {
                         accounts.forEach { acc ->
                             DropdownMenuItem(
-                                text = { Text(acc.name) },
+                                text = { Text("${acc.name} (${acc.effectiveCurrencyCode(profileCurrencyCode)})") },
                                 onClick = { selectedAccount = acc; expandAcc = false }
                             )
                         }
@@ -468,8 +504,13 @@ fun CsvImportSheet(
                     label = { Text("Omitir duplicados ($duplicatesCount)") }
                 )
 
+                val displaySymbol = selectedAccount?.let {
+                    com.caudal.emmanuelmx.domain.CurrencyConversionEngine.symbolForCode(it.effectiveCurrencyCode(profileCurrencyCode))
+                } ?: currencySymbol
+
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    toImport.take(6).forEach { row ->
+                    toImport.take(8).forEach { row ->
+                        val cat = CategoryCatalog.find(row.categoryKey)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -481,24 +522,24 @@ fun CsvImportSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(row.note.ifBlank { CategoryCatalog.find(row.categoryKey).label }, fontWeight = FontWeight.Medium)
+                                    Text(row.note.ifBlank { cat.label }, fontWeight = FontWeight.Medium)
                                     Text(
-                                        "${FormatUtils.formatShortDate(row.dateMillis)} · ${row.type.label}",
+                                        "${FormatUtils.formatShortDate(row.dateMillis)} · ${cat.label} · ${row.type.label}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Text(
-                                    FormatUtils.formatMoney(row.amountCents, currencySymbol),
+                                    FormatUtils.formatMoney(row.amountCents, displaySymbol),
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (row.type == TransactionType.INCOME) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                 )
                             }
                         }
                     }
-                    if (toImport.size > 6) {
+                    if (toImport.size > 8) {
                         Text(
-                            "…y ${toImport.size - 6} movimientos más",
+                            "…y ${toImport.size - 8} movimientos más",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -591,3 +632,206 @@ fun PinSetupDialog(
         }
     )
 }
+
+@Composable
+fun EncryptedBackupDialog(
+    title: String,
+    subtitle: String,
+    confirmLabel: String,
+    requireConfirmation: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (passphrase: String) -> Unit
+) {
+    var pass1 by remember { mutableStateOf("") }
+    var pass2 by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = pass1,
+                    onValueChange = { pass1 = it; errorMsg = null },
+                    label = { Text("Contraseña maestra (mín. 8 caracteres)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("backup_passphrase_input_1")
+                )
+                if (requireConfirmation) {
+                    OutlinedTextField(
+                        value = pass2,
+                        onValueChange = { pass2 = it; errorMsg = null },
+                        label = { Text("Confirmar contraseña") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("backup_passphrase_input_2")
+                    )
+                }
+                if (errorMsg != null) {
+                    Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (requireConfirmation) {
+                        val valid = EncryptedBackupCrypto.validatePassphrase(pass1)
+                        when {
+                            valid.isFailure -> errorMsg = valid.exceptionOrNull()?.localizedMessage ?: "Contraseña demasiado corta."
+                            pass1 != pass2 -> errorMsg = "Las contraseñas no coinciden."
+                            else -> {
+                                onConfirm(pass1)
+                                onDismiss()
+                            }
+                        }
+                    } else {
+                        if (pass1.isBlank()) {
+                            errorMsg = "Ingresa la contraseña del respaldo."
+                        } else {
+                            onConfirm(pass1)
+                            onDismiss()
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("backup_passphrase_confirm_btn")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DriveRestoreSheet(
+    backups: List<DriveBackupFile>,
+    isBusy: Boolean,
+    onRefresh: () -> Unit,
+    onRestore: (fileId: String, passphrase: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedFile by remember(backups) { mutableStateOf(backups.firstOrNull()) }
+    var passphrase by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Respaldos en Google Drive", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = onRefresh, enabled = !isBusy) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar lista")
+                }
+            }
+            Text(
+                text = "Se guardan cifrados con AES-256-GCM en la carpeta privada de la app en tu Google Drive.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (isBusy) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(10.dp))
+                    Text("Conectando con Google Drive…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            if (backups.isEmpty() && !isBusy) {
+                Text(
+                    text = "No se encontraron respaldos cifrados en tu carpeta privada de Drive.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    backups.forEach { file ->
+                        val isSelected = selectedFile?.id == file.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedFile = file; errorMsg = null }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(file.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                val kb = (file.sizeBytes / 1024.0).coerceAtLeast(0.1)
+                                Text(
+                                    text = "${file.modifiedTime.take(16).replace("T", " ")} · ${String.format("%.1f KB", kb)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (backups.isNotEmpty()) {
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it; errorMsg = null },
+                    label = { Text("Contraseña del respaldo") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("drive_restore_passphrase_input")
+                )
+            }
+
+            errorMsg?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Button(
+                enabled = !isBusy && selectedFile != null && backups.isNotEmpty(),
+                onClick = {
+                    val file = selectedFile ?: return@Button
+                    if (passphrase.isBlank()) {
+                        errorMsg = "Ingresa la contraseña con la que cifraste este respaldo."
+                    } else {
+                        onRestore(file.id, passphrase)
+                        onDismiss()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("drive_restore_confirm_btn")
+            ) {
+                Text("Descifrar y restaurar")
+            }
+        }
+    }
+}
+

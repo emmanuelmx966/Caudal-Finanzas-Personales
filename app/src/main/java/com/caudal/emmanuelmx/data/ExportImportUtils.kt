@@ -321,13 +321,10 @@ object ExportImportUtils {
         shareFile(context, file, "application/pdf", "Compartir reporte PDF")
     }
 
-    fun exportFullBackupJson(
-        context: Context,
-        data: FinanceDashboardData
-    ): Result<Unit> = runCatching {
+    fun buildFullBackupJsonString(data: FinanceDashboardData): String {
         val root = JSONObject().apply {
             put("app", "Caudal")
-            put("version", 2)
+            put("version", 3)
             put("exportedAt", System.currentTimeMillis())
             put("profile", JSONObject().apply {
                 put("displayName", data.profile.displayName)
@@ -340,11 +337,13 @@ object ExportImportUtils {
             put("accounts", JSONArray().apply {
                 data.accounts.forEach { a ->
                     put(JSONObject().apply {
+                        put("id", a.id)
                         put("name", a.name)
                         put("type", a.type)
                         put("balanceCents", a.balanceCents)
                         put("archived", a.archived)
                         put("colorHex", a.colorHex)
+                        put("currencyCode", a.currencyCode ?: data.profile.currencyCode)
                     })
                 }
             })
@@ -359,6 +358,9 @@ object ExportImportUtils {
                         put("dateMillis", t.dateMillis)
                         put("tags", JSONArray(t.tags))
                         put("deleted", t.deleted)
+                        put("originalCurrencyCode", t.originalCurrencyCode ?: JSONObject.NULL)
+                        put("originalAmountCents", t.originalAmountCents ?: JSONObject.NULL)
+                        put("exchangeRate", t.exchangeRate ?: JSONObject.NULL)
                         put("idempotency_key", t.clientRequestId?.takeIf { it.isNotBlank() } ?: t.id)
                     })
                 }
@@ -394,116 +396,52 @@ object ExportImportUtils {
                 }
             })
         }
+        return root.toString(2)
+    }
+
+    fun exportFullBackupJson(
+        context: Context,
+        data: FinanceDashboardData
+    ): Result<Unit> = runCatching {
         val file = File(exportsDir(context), "caudal_backup_${isoDate.format(Date())}.json")
-        file.writeText(root.toString(2), Charsets.UTF_8)
+        file.writeText(buildFullBackupJsonString(data), Charsets.UTF_8)
         shareFile(context, file, "application/json", "Exportar backup JSON")
     }
 
+    fun exportEncryptedBackupFile(
+        context: Context,
+        data: FinanceDashboardData,
+        passphrase: String
+    ): Result<Unit> = runCatching {
+        val plain = buildFullBackupJsonString(data)
+        val encrypted = com.caudal.emmanuelmx.domain.EncryptedBackupCrypto.encrypt(plain, passphrase).getOrThrow()
+        val file = File(exportsDir(context), "caudal_respaldo_${isoDate.format(Date())}.caudal")
+        file.writeText(encrypted, Charsets.UTF_8)
+        shareFile(context, file, "application/octet-stream", "Exportar respaldo cifrado (.caudal)")
+    }
+
     /**
-     * Parses CSV rows with 100% deterministic duplicate detection via `idempotency_key`
-     * when present (matching existing `clientRequestId` or document `id`).
+     * Parses CSV, OFX (SGML), or QFX/OFX (XML) bank statements with deterministic
+     * FITID / `idempotency_key` duplicate detection.
+     */
+    fun parseStatementForImport(
+        content: String,
+        existingTransactions: List<TransactionRecord>
+    ): com.caudal.emmanuelmx.domain.ParsedStatementResult =
+        com.caudal.emmanuelmx.domain.BankStatementParser.parseStatement(content, existingTransactions)
+
+    /**
+     * Backward-compatible wrapper returning parsed rows for CSV/OFX/QFX imports.
      */
     fun parseCsvForImport(
         csvContent: String,
         existingTransactions: List<TransactionRecord>
-    ): List<ParsedCsvRow> {
-        val lines = csvContent.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
-        if (lines.isEmpty()) return emptyList()
-
-        val firstCols = splitCsvLine(lines.first()).map { it.trim().lowercase() }
-        val hasHeader = firstCols.any { it.contains("fecha") || it.contains("date") }
-        val startIdx = if (hasHeader) 1 else 0
-        val idempColIndex = if (hasHeader) {
-            firstCols.indexOfFirst { it == "idempotency_key" || it == "client_request_id" }
-        } else {
-            7
-        }
-
-        val existingKeys = existingTransactions.flatMap { tx ->
-            buildList {
-                if (tx.id.isNotBlank()) add(tx.id.trim())
-                tx.clientRequestId?.takeIf { it.isNotBlank() }?.let { add(it.trim()) }
-            }
-        }.toSet()
-
-        val existingSignatures = existingTransactions.map {
-            "${isoDate.format(Date(it.dateMillis))}|${it.amountCents}|${it.note.trim().lowercase()}"
-        }.toSet()
-
-        return lines.drop(startIdx).mapNotNull { line ->
-            val cols = splitCsvLine(line)
-            if (cols.size < 5) return@mapNotNull null
-            val dateMillis = try {
-                isoDate.parse(cols[0].trim())?.time ?: System.currentTimeMillis()
-            } catch (_: Exception) {
-                System.currentTimeMillis()
-            }
-            val rawType = cols[1].trim().lowercase()
-            val type = when {
-                rawType.contains("ingres") || rawType.contains("income") -> TransactionType.INCOME
-                else -> TransactionType.EXPENSE
-            }
-            val catLabel = cols[2].trim().lowercase()
-            val matchedCat = CategoryCatalog.forType(type)
-                .firstOrNull { it.label.lowercase() == catLabel || it.key.lowercase() == catLabel }
-                ?.key ?: if (type == TransactionType.INCOME) "OTHER_INCOME" else "OTHER_EXPENSE"
-            val amountCents = FormatUtils.parseAmountToCents(cols[4])?.let { kotlin.math.abs(it) } ?: return@mapNotNull null
-            if (amountCents <= 0L) return@mapNotNull null
-            val note = cols.getOrNull(5)?.trim().orEmpty().take(200)
-            val tags = cols.getOrNull(6)?.split(";")?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(10) ?: emptyList()
-            val idempKey = if (idempColIndex >= 0) cols.getOrNull(idempColIndex)?.trim().orEmpty() else ""
-
-            val isDup = if (idempKey.isNotEmpty()) {
-                idempKey in existingKeys
-            } else {
-                val sig = "${isoDate.format(Date(dateMillis))}|$amountCents|${note.lowercase()}"
-                sig in existingSignatures
-            }
-
-            ParsedCsvRow(
-                dateMillis = dateMillis,
-                type = type,
-                categoryKey = matchedCat,
-                amountCents = amountCents,
-                note = note,
-                tags = tags,
-                isDuplicate = isDup,
-                idempotencyKey = idempKey
-            )
-        }
-    }
+    ): List<ParsedCsvRow> = parseStatementForImport(csvContent, existingTransactions).rows
 
     private fun csvEscape(value: String): String {
         val escaped = value.replace("\"", "\"\"")
         return if (escaped.contains(",") || escaped.contains("\"") || escaped.contains("\n")) {
             "\"$escaped\""
         } else escaped
-    }
-
-    private fun splitCsvLine(line: String): List<String> {
-        val result = mutableListOf<String>()
-        val cur = StringBuilder()
-        var inQuotes = false
-        var i = 0
-        while (i < line.length) {
-            val ch = line[i]
-            when {
-                ch == '"' && inQuotes && i + 1 < line.length && line[i + 1] == '"' -> {
-                    cur.append('"'); i++
-                }
-                ch == '"' -> inQuotes = !inQuotes
-                ch == ',' && !inQuotes -> {
-                    result.add(cur.toString())
-                    cur.clear()
-                }
-                else -> cur.append(ch)
-            }
-            i++
-        }
-        result.add(cur.toString())
-        return result
     }
 }

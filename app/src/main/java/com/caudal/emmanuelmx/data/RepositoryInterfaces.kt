@@ -23,6 +23,7 @@ interface ProfileRepository {
         secureScreenEnabled: Boolean? = null
     ): Result<Unit>
     suspend fun deleteAllUserData(userId: String): Result<Unit>
+    suspend fun restoreBackupJson(userId: String, plainJson: String): Result<Int>
 }
 
 interface AccountRepository {
@@ -42,7 +43,8 @@ interface AccountRepository {
         statementDay: Long?,
         paymentDueDay: Long?,
         investmentKind: String?,
-        linkedGoalId: String?
+        linkedGoalId: String?,
+        currencyCode: String? = null
     ): Result<Unit>
     suspend fun setAccountArchived(userId: String, accountId: String, archived: Boolean): Result<Unit>
     suspend fun deleteAccount(userId: String, accountId: String): Result<Unit>
@@ -64,7 +66,10 @@ interface TransactionRepository {
         subcategory: String? = null,
         tags: List<String> = emptyList(),
         recurringId: String? = null,
-        clientRequestId: String = java.util.UUID.randomUUID().toString()
+        clientRequestId: String = java.util.UUID.randomUUID().toString(),
+        originalCurrencyCode: String? = null,
+        originalAmountCents: Long? = null,
+        exchangeRate: Double? = null
     ): Result<Unit>
     suspend fun softDeleteTransaction(userId: String, tx: TransactionRecord): Result<Unit>
     suspend fun restoreTransaction(userId: String, tx: TransactionRecord): Result<Unit>

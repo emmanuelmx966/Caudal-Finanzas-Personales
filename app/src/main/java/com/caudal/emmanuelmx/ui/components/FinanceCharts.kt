@@ -48,8 +48,38 @@ import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.ui.CategoryBreakdownItem
 import com.caudal.emmanuelmx.ui.MonthlySeriesPoint
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
+import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
+import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
+import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberShapeComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
+import com.patrykandpatrick.vico.compose.common.fill
+import com.patrykandpatrick.vico.compose.common.insets
+import com.patrykandpatrick.vico.compose.common.shader.verticalGradient
+import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
+import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
+import com.patrykandpatrick.vico.core.cartesian.data.columnSeries
+import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
+import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
+import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.cartesian.marker.CartesianMarker
+import com.patrykandpatrick.vico.core.cartesian.marker.DefaultCartesianMarker
+import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
+import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+import androidx.compose.ui.platform.testTag
 import java.util.Calendar
 import kotlin.math.max
+import kotlin.math.roundToLong
 import kotlin.random.Random
 
 @Composable
@@ -211,11 +241,65 @@ fun CashflowBarChart(
     modifier: Modifier = Modifier
 ) {
     val semantics = CaudalThemeExtras.colors
-    val gridColor = MaterialTheme.colorScheme.outlineVariant
     val maxVal = max(
         points.maxOfOrNull { max(it.incomeCents, it.expenseCents) } ?: 0L,
         1L
-    ).toFloat()
+    )
+    val modelProducer = remember { CartesianChartModelProducer() }
+    val scrollState = rememberVicoScrollState()
+    val zoomState = rememberVicoZoomState()
+
+    LaunchedEffect(points) {
+        if (points.isNotEmpty()) {
+            modelProducer.runTransaction {
+                columnSeries {
+                    series(points.map { it.incomeCents / 100.0 })
+                    series(points.map { it.expenseCents / 100.0 })
+                }
+            }
+        }
+    }
+
+    val yFormatter = remember(currencySymbol, hideBalances) {
+        CartesianValueFormatter { _, value, _ ->
+            FormatUtils.formatCompactMoney((value * 100.0).roundToLong(), currencySymbol, hideBalances)
+        }
+    }
+    val xFormatter = remember(points) {
+        CartesianValueFormatter { _, value, _ ->
+            points.getOrNull(value.toInt())?.label ?: ""
+        }
+    }
+    val markerFormatter = remember(currencySymbol, hideBalances) {
+        DefaultCartesianMarker.ValueFormatter { _, targets ->
+            if (hideBalances) {
+                "$currencySymbol••••"
+            } else {
+                targets.joinToString(" · ") { target ->
+                    val colTarget = target as? com.patrykandpatrick.vico.core.cartesian.marker.ColumnCartesianLayerMarkerTarget
+                    val valSum = colTarget?.columns?.sumOf { it.entry.y } ?: 0.0
+                    FormatUtils.formatCompactMoney((valSum * 100.0).roundToLong(), currencySymbol, false)
+                }
+            }
+        }
+    }
+
+    val labelBackground = rememberShapeComponent(
+        fill = fill(MaterialTheme.colorScheme.inverseSurface),
+        shape = CorneredShape.Pill
+    )
+    val marker = rememberDefaultCartesianMarker(
+        label = rememberTextComponent(
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            background = labelBackground,
+            padding = insets(horizontal = 10.dp, vertical = 4.dp)
+        ),
+        valueFormatter = markerFormatter,
+        guideline = rememberLineComponent(
+            fill = fill(MaterialTheme.colorScheme.outlineVariant),
+            thickness = 1.dp
+        )
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -226,70 +310,36 @@ fun CashflowBarChart(
             LegendDot(color = semantics.income, label = "Ingresos")
             LegendDot(color = semantics.expense, label = "Gastos")
         }
-        Spacer(Modifier.height(14.dp))
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(172.dp)
-        ) {
-            val h = size.height
-            val w = size.width
-            // Horizontal reference lines
-            for (i in 0..3) {
-                val y = h * (i / 3f)
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-
-            if (points.isEmpty()) return@Canvas
-            val groupWidth = w / points.size.toFloat()
-            val barWidth = (groupWidth * 0.28f).coerceAtMost(20.dp.toPx())
-            val gap = 4.dp.toPx()
-            val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-
-            points.forEachIndexed { index, point ->
-                val centerX = groupWidth * index + groupWidth / 2f
-                val incHeight = ((point.incomeCents.toFloat() / maxVal) * (h - 8.dp.toPx())).coerceAtLeast(
-                    if (point.incomeCents > 0L) 6.dp.toPx() else 0f
-                )
-                val expHeight = ((point.expenseCents.toFloat() / maxVal) * (h - 8.dp.toPx())).coerceAtLeast(
-                    if (point.expenseCents > 0L) 6.dp.toPx() else 0f
-                )
-
-                if (incHeight > 0f) {
-                    drawRoundRect(
-                        color = semantics.income,
-                        topLeft = Offset(centerX - barWidth - gap / 2f, h - incHeight),
-                        size = Size(barWidth, incHeight),
-                        cornerRadius = corner
-                    )
-                }
-                if (expHeight > 0f) {
-                    drawRoundRect(
-                        color = semantics.expense,
-                        topLeft = Offset(centerX + gap / 2f, h - expHeight),
-                        size = Size(barWidth, expHeight),
-                        cornerRadius = corner
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            points.forEach { point ->
-                Text(
-                    text = point.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1
-                )
-            }
+        Spacer(Modifier.height(10.dp))
+        if (points.isNotEmpty()) {
+            CartesianChartHost(
+                chart = rememberCartesianChart(
+                    rememberColumnCartesianLayer(
+                        columnProvider = ColumnCartesianLayer.ColumnProvider.series(
+                            rememberLineComponent(
+                                fill = fill(semantics.income),
+                                thickness = 12.dp,
+                                shape = CorneredShape.rounded(topLeftPercent = 35, topRightPercent = 35)
+                            ),
+                            rememberLineComponent(
+                                fill = fill(semantics.expense),
+                                thickness = 12.dp,
+                                shape = CorneredShape.rounded(topLeftPercent = 35, topRightPercent = 35)
+                            )
+                        )
+                    ),
+                    startAxis = VerticalAxis.rememberStart(valueFormatter = yFormatter),
+                    bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = xFormatter),
+                    marker = marker
+                ),
+                modelProducer = modelProducer,
+                scrollState = scrollState,
+                zoomState = zoomState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .testTag("analytics_cashflow_vico_chart")
+            )
         }
         Spacer(Modifier.height(8.dp))
         Row(
@@ -305,7 +355,7 @@ fun CashflowBarChart(
                 )
             }
             Text(
-                text = "Máx. ${FormatUtils.formatCompactMoney(maxVal.toLong(), currencySymbol, hideBalances)}",
+                text = "Máx. ${FormatUtils.formatCompactMoney(maxVal, currencySymbol, hideBalances)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -369,76 +419,94 @@ fun SavingsLineAreaChart(
     modifier: Modifier = Modifier
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
-    val gridColor = MaterialTheme.colorScheme.outlineVariant
     if (points.isEmpty()) return
 
-    val minVal = (points.minOf { it.cumulativeSavingsCents }).coerceAtMost(0L).toFloat()
-    val maxVal = (points.maxOf { it.cumulativeSavingsCents }).coerceAtLeast(1L).toFloat()
-    val range = (maxVal - minVal).coerceAtLeast(1f)
+    val modelProducer = remember { CartesianChartModelProducer() }
+    val scrollState = rememberVicoScrollState()
+    val zoomState = rememberVicoZoomState()
+
+    LaunchedEffect(points) {
+        modelProducer.runTransaction {
+            lineSeries {
+                series(points.map { it.cumulativeSavingsCents / 100.0 })
+            }
+        }
+    }
+
+    val yFormatter = remember(currencySymbol, hideBalances) {
+        CartesianValueFormatter { _, value, _ ->
+            FormatUtils.formatCompactMoney((value * 100.0).roundToLong(), currencySymbol, hideBalances)
+        }
+    }
+    val xFormatter = remember(points) {
+        CartesianValueFormatter { _, value, _ ->
+            points.getOrNull(value.toInt())?.label ?: ""
+        }
+    }
+    val markerFormatter = remember(currencySymbol, hideBalances) {
+        DefaultCartesianMarker.ValueFormatter { _, targets ->
+            if (hideBalances) {
+                "$currencySymbol••••"
+            } else {
+                targets.joinToString(" ") { target ->
+                    val lineTarget = target as? com.patrykandpatrick.vico.core.cartesian.marker.LineCartesianLayerMarkerTarget
+                    val entryY = lineTarget?.points?.firstOrNull()?.entry?.y ?: 0.0
+                    FormatUtils.formatMoney((entryY * 100.0).roundToLong(), currencySymbol, false, showSign = true)
+                }
+            }
+        }
+    }
+
+    val labelBackground = rememberShapeComponent(
+        fill = fill(MaterialTheme.colorScheme.inverseSurface),
+        shape = CorneredShape.Pill
+    )
+    val marker = rememberDefaultCartesianMarker(
+        label = rememberTextComponent(
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            background = labelBackground,
+            padding = insets(horizontal = 10.dp, vertical = 4.dp)
+        ),
+        valueFormatter = markerFormatter,
+        guideline = rememberLineComponent(
+            fill = fill(MaterialTheme.colorScheme.outlineVariant),
+            thickness = 1.dp
+        )
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Canvas(
+        CartesianChartHost(
+            chart = rememberCartesianChart(
+                rememberLineCartesianLayer(
+                    lineProvider = LineCartesianLayer.LineProvider.series(
+                        LineCartesianLayer.rememberLine(
+                            fill = LineCartesianLayer.LineFill.single(fill(lineColor)),
+                            areaFill = LineCartesianLayer.AreaFill.single(
+                                fill(
+                                    ShaderProvider.verticalGradient(
+                                        arrayOf(
+                                            lineColor.copy(alpha = 0.30f),
+                                            lineColor.copy(alpha = 0.02f)
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                ),
+                startAxis = VerticalAxis.rememberStart(valueFormatter = yFormatter),
+                bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = xFormatter),
+                marker = marker
+            ),
+            modelProducer = modelProducer,
+            scrollState = scrollState,
+            zoomState = zoomState,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            val padY = 12.dp.toPx()
-            val usableH = (h - padY * 2f).coerceAtLeast(1f)
-
-            for (i in 0..2) {
-                val y = padY + usableH * (i / 2f)
-                drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1.dp.toPx())
-            }
-
-            val stepX = if (points.size > 1) w / (points.size - 1).toFloat() else w
-            val coords = points.mapIndexed { idx, p ->
-                val x = if (points.size > 1) idx * stepX else w / 2f
-                val y = padY + usableH * (1f - (p.cumulativeSavingsCents.toFloat() - minVal) / range)
-                Offset(x, y)
-            }
-
-            val linePath = Path().apply {
-                moveTo(coords.first().x, coords.first().y)
-                coords.drop(1).forEach { lineTo(it.x, it.y) }
-            }
-            val areaPath = Path().apply {
-                addPath(linePath)
-                lineTo(coords.last().x, h)
-                lineTo(coords.first().x, h)
-                close()
-            }
-
-            drawPath(
-                path = areaPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f))
-                )
-            )
-            drawPath(
-                path = linePath,
-                color = lineColor,
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-            )
-            coords.forEach { pt ->
-                drawCircle(color = lineColor, radius = 4.dp.toPx(), center = pt)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            points.forEach { pt ->
-                Text(
-                    text = pt.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
+                .height(190.dp)
+                .testTag("analytics_savings_vico_chart")
+        )
+        Spacer(Modifier.height(8.dp))
         val last = points.last()
         Text(
             text = "Ahorro acumulado (6 meses): ${FormatUtils.formatMoney(last.cumulativeSavingsCents, currencySymbol, hidden = hideBalances, showSign = true)}",

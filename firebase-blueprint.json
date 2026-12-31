@@ -44,6 +44,7 @@
         "paymentDueDay": { "type": "integer", "description": "Optional credit card payment due day (1 to 31)." },
         "investmentKind": { "type": "string", "description": "Optional investment asset type label." },
         "linkedGoalId": { "type": "string", "description": "Optional linked savings goal document ID." },
+        "currencyCode": { "type": "string", "description": "Optional ISO currency code override for this account." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -65,6 +66,9 @@
         "feeCents": { "type": "integer", "description": "Optional transfer fee in cents." },
         "subcategory": { "type": "string", "description": "Optional subcategory label." },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional custom tags (up to 10)." },
+        "originalCurrencyCode": { "type": "string", "description": "Original ISO currency code when entered in foreign currency." },
+        "originalAmountCents": { "type": "integer", "description": "Original monetary amount in cents before FX conversion." },
+        "exchangeRate": { "type": "number", "description": "Applied FX conversion rate to account/base currency." },
         "deleted": { "type": "boolean", "description": "Soft-delete trash flag." },
         "deletedAtMillis": { "type": "integer", "description": "Epoch millis when moved to trash." },
         "clientRequestId": { "type": "string", "description": "Idempotency identifier used as document ID on create." },

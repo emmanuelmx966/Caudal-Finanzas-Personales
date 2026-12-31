@@ -237,6 +237,11 @@ fun AnalyticsScreen(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Text(
+                        text = "Toca una barra o haz zoom para explorar cada mes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(Modifier.height(12.dp))
                     CashflowBarChart(
                         points = sixMonthSeries,
@@ -255,6 +260,11 @@ fun AnalyticsScreen(
                         text = "Tendencia de ahorro acumulado",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Toca o desliza sobre la curva para ver el ahorro acumulado.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     SavingsLineAreaChart(

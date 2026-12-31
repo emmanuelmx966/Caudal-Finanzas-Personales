@@ -50,8 +50,21 @@
 # BiometricPrompt API
 -keep class androidx.biometric.** { *; }
 
-# Adaptive bcrypt KDF
--keep class at.favre.lib.crypto.bcrypt.** { *; }
+# Keep domain models & DTOs referenced by reflection or serialized cleanly
+-keep @androidx.annotation.Keep class com.caudal.emmanuelmx.domain.** { *; }
+
+# WorkManager & Glance AppWidget
+-keep class androidx.work.** { *; }
+-keep class com.caudal.emmanuelmx.notifications.** { *; }
+-keep class androidx.glance.** { *; }
+-keep class com.caudal.emmanuelmx.widget.** { *; }
+-dontwarn androidx.glance.**
+
+# Vico Charts & OkHttp
+-keep class com.patrykandpatrick.vico.** { *; }
+-dontwarn com.patrykandpatrick.vico.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
 
 # Kotlin coroutines & DataStore
 -keepclassmembers class kotlinx.coroutines.** { *; }

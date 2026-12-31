@@ -19,12 +19,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -78,6 +82,8 @@ import com.caudal.emmanuelmx.data.SavingsGoal
 import com.caudal.emmanuelmx.data.SupportedCurrencies
 import com.caudal.emmanuelmx.data.ThemeMode
 import com.caudal.emmanuelmx.data.TransactionType
+import com.caudal.emmanuelmx.domain.FxRatesSnapshot
+import com.caudal.emmanuelmx.notifications.NotificationPreferences
 import com.caudal.emmanuelmx.data.UserProfile
 import com.caudal.emmanuelmx.ui.components.DeleteConfirmDialog
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
@@ -744,6 +750,17 @@ fun ProfileSettingsSheet(
     onShareReport: () -> Unit,
     onDeleteAllData: () -> Unit,
     onSignOut: () -> Unit,
+    notificationPrefs: NotificationPreferences = NotificationPreferences(),
+    onUpdateNotificationPrefs: (NotificationPreferences) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    fxSnapshot: FxRatesSnapshot = FxRatesSnapshot(),
+    lastDriveBackupMillis: Long = 0L,
+    isDriveBusy: Boolean = false,
+    onRefreshExchangeRates: () -> Unit = {},
+    onBackupToDrive: () -> Unit = {},
+    onRestoreFromDrive: () -> Unit = {},
+    onExportEncryptedFile: () -> Unit = {},
+    onImportEncryptedFile: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -900,6 +917,37 @@ fun ProfileSettingsSheet(
                         )
                     }
                 }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Tipos de cambio multi-moneda", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            val fxStatus = when {
+                                fxSnapshot.updatedAtMillis > 0L ->
+                                    "Actualizado ${FormatUtils.formatShortDate(fxSnapshot.updatedAtMillis)} (${fxSnapshot.source})"
+                                fxSnapshot.lastError != null ->
+                                    fxSnapshot.lastError
+                                else -> "Sin tipos de cambio descargados aún"
+                            }
+                            Text(fxStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(
+                            onClick = onRefreshExchangeRates,
+                            modifier = Modifier.height(48.dp).testTag("refresh_fx_btn")
+                        ) {
+                            Icon(Icons.Rounded.CurrencyExchange, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Actualizar")
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -950,6 +998,69 @@ fun ProfileSettingsSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            // Smart Local Notifications Section (TAREA 2.2)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Notificaciones y recordatorios", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text("Alertas locales inteligentes", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Ocultan montos si activas ocultar saldos o FLAG_SECURE", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Switch(
+                        checked = notificationPrefs.masterEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) onRequestNotificationPermission()
+                            onUpdateNotificationPrefs(notificationPrefs.copy(masterEnabled = enabled))
+                        },
+                        modifier = Modifier.testTag("toggle_notif_master")
+                    )
+                }
+
+                if (notificationPrefs.masterEnabled) {
+                    val toggles = listOf(
+                        Triple("Pagos de deudas (24h antes)", notificationPrefs.debtReminders, "toggle_notif_debts") to { v: Boolean ->
+                            onUpdateNotificationPrefs(notificationPrefs.copy(debtReminders = v))
+                        },
+                        Triple("Facturas recurrentes por vencer", notificationPrefs.recurringReminders, "toggle_notif_recurring") to { v: Boolean ->
+                            onUpdateNotificationPrefs(notificationPrefs.copy(recurringReminders = v))
+                        },
+                        Triple("Presupuestos al 80% y 100%", notificationPrefs.budgetAlerts, "toggle_notif_budgets") to { v: Boolean ->
+                            onUpdateNotificationPrefs(notificationPrefs.copy(budgetAlerts = v))
+                        },
+                        Triple("Metas próximas a vencer", notificationPrefs.goalReminders, "toggle_notif_goals") to { v: Boolean ->
+                            onUpdateNotificationPrefs(notificationPrefs.copy(goalReminders = v))
+                        },
+                        Triple("Resumen de día seguro sin gastos", notificationPrefs.safeDayReminder, "toggle_notif_safe_day") to { v: Boolean ->
+                            onUpdateNotificationPrefs(notificationPrefs.copy(safeDayReminder = v))
+                        }
+                    )
+                    toggles.forEach { (meta, onChange) ->
+                        val (label, checked, tag) = meta
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             // Categories & Data Export/Import
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Datos, categorías y respaldos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -986,7 +1097,72 @@ fun ProfileSettingsSheet(
                 ) {
                     Icon(Icons.Rounded.FileUpload, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Importar movimientos desde CSV")
+                    Text(stringResource(R.string.action_import_statement))
+                }
+
+                // Encrypted Google Drive + .caudal backup section (TAREA 2.8)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Respaldo cifrado (AES-256-GCM)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (lastDriveBackupMillis > 0L) {
+                                "Último respaldo en Drive: ${FormatUtils.formatShortDate(lastDriveBackupMillis)}"
+                            } else {
+                                "Tu contraseña maestra cifra los datos antes de subirlos a tu carpeta privada de Drive."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onBackupToDrive,
+                                enabled = !isDriveBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("drive_backup_btn")
+                            ) {
+                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Subir a Drive", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onRestoreFromDrive,
+                                enabled = !isDriveBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("drive_restore_btn")
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restaurar", maxLines = 1)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = onExportEncryptedFile,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("export_caudal_btn")
+                            ) {
+                                Text("Exportar .caudal", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onImportEncryptedFile,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("import_caudal_btn")
+                            ) {
+                                Text("Importar .caudal", maxLines = 1)
+                            }
+                        }
+                    }
                 }
                 OutlinedButton(
                     onClick = { onShareReport(); onDismiss() },
@@ -1009,7 +1185,7 @@ fun ProfileSettingsSheet(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Acerca de Caudal · v2.0", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        "Inicio de sesión exclusivo con Google. Las notificaciones push (FCM) y la conexión bancaria automática (Open Banking) no están habilitadas en este entorno.",
+                        "Inicio de sesión exclusivo con Google. Los recordatorios locales se ejecutan en segundo plano; push en la nube (FCM) y Open Banking no están habilitados en este entorno.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

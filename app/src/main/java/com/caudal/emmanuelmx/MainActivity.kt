@@ -30,8 +30,14 @@ import com.caudal.emmanuelmx.data.SecurityPreferences
 import com.caudal.emmanuelmx.data.ThemeMode
 import com.caudal.emmanuelmx.data.authStateFlow
 import com.caudal.emmanuelmx.data.signOut
+import com.caudal.emmanuelmx.notifications.NotificationHelper
 import com.caudal.emmanuelmx.ui.CaudalApp
-import com.caudal.emmanuelmx.ui.FinanceViewModel
+import com.caudal.emmanuelmx.ui.FinanceSessionState
+import com.caudal.emmanuelmx.ui.viewmodel.AccountsViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.DashboardViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.PlanningViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.SettingsViewModel
+import com.caudal.emmanuelmx.ui.viewmodel.TransactionsViewModel
 import com.caudal.emmanuelmx.ui.screens.AuthScreen
 import com.caudal.emmanuelmx.ui.screens.LockScreen
 import com.caudal.emmanuelmx.ui.theme.CaudalTheme
@@ -52,8 +58,12 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var credentialManager: CredentialManager
 
+    @Inject
+    lateinit var financeSessionState: FinanceSessionState
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NotificationHelper.ensureChannels(this)
         enableEdgeToEdge()
         setContent {
             val securitySettings by securityPrefs.settings.collectAsStateWithLifecycle(
@@ -95,6 +105,7 @@ class MainActivity : FragmentActivity() {
                         auth = firebaseAuth,
                         credentialManager = credentialManager,
                         securityPrefs = securityPrefs,
+                        financeSessionState = financeSessionState,
                         securitySettings = securitySettings,
                         onThemeModeChanged = { themeMode = it }
                     )
@@ -109,6 +120,7 @@ private fun AppContent(
     auth: FirebaseAuth,
     credentialManager: CredentialManager,
     securityPrefs: SecurityPreferences,
+    financeSessionState: FinanceSessionState,
     securitySettings: LocalSecuritySettings,
     onThemeModeChanged: (ThemeMode) -> Unit
 ) {
@@ -156,6 +168,9 @@ private fun AppContent(
     }
 
     if (user == null) {
+        LaunchedEffect(Unit) {
+            financeSessionState.clearSession()
+        }
         AuthScreen(onAuthSuccess = {})
     } else if (isLocked && lockEnabled) {
         LockScreen(
@@ -167,22 +182,31 @@ private fun AppContent(
                 lastBackgroundAt = 0L
             },
             onSignOutFallback = {
+                financeSessionState.clearSession()
                 signOut(credentialManager = credentialManager, scope = scope)
             }
         )
     } else {
         key(user.uid) {
-            val viewModel = hiltViewModel<FinanceViewModel, FinanceViewModel.Factory>(
-                key = user.uid
-            ) { factory ->
-                factory.create(
-                    currentUserId = user.uid,
-                    initialDisplayName = user.displayName.orEmpty(),
-                    initialEmail = user.email
+            val dashboardViewModel: DashboardViewModel = hiltViewModel(key = "dash_${user.uid}")
+            val transactionsViewModel: TransactionsViewModel = hiltViewModel(key = "tx_${user.uid}")
+            val planningViewModel: PlanningViewModel = hiltViewModel(key = "plan_${user.uid}")
+            val accountsViewModel: AccountsViewModel = hiltViewModel(key = "acc_${user.uid}")
+            val settingsViewModel: SettingsViewModel = hiltViewModel(key = "set_${user.uid}")
+
+            LaunchedEffect(user.uid) {
+                dashboardViewModel.bindUser(
+                    userId = user.uid,
+                    displayName = user.displayName.orEmpty(),
+                    email = user.email
                 )
             }
             CaudalApp(
-                viewModel = viewModel,
+                dashboardViewModel = dashboardViewModel,
+                transactionsViewModel = transactionsViewModel,
+                planningViewModel = planningViewModel,
+                accountsViewModel = accountsViewModel,
+                settingsViewModel = settingsViewModel,
                 securitySettings = securitySettings,
                 onThemeModeChanged = onThemeModeChanged,
                 onToggleBiometric = { scope.launch { securityPrefs.setBiometricEnabled(it) } },

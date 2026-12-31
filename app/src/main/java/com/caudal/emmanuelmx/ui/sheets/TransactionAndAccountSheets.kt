@@ -70,15 +70,19 @@ import com.caudal.emmanuelmx.data.CategoryCatalog
 import com.caudal.emmanuelmx.data.CustomCategory
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.SavingsGoal
+import com.caudal.emmanuelmx.data.SupportedCurrencies
 import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
+import com.caudal.emmanuelmx.domain.CurrencyConversionEngine
 import com.caudal.emmanuelmx.ui.components.CalculatorNumericKeypad
 import com.caudal.emmanuelmx.ui.components.DeleteConfirmDialog
 import com.caudal.emmanuelmx.ui.components.SaveSuccessBadge
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -89,7 +93,10 @@ fun TransactionEditorSheet(
     customCategories: List<CustomCategory>,
     existingTags: List<String>,
     currencySymbol: String,
+    profileCurrencyCode: String = "USD",
+    fxRates: Map<String, Double> = emptyMap(),
     isBusy: Boolean = false,
+    historyTransactions: List<TransactionRecord> = emptyList(),
     onSave: (
         type: TransactionType,
         amountCents: Long,
@@ -101,7 +108,10 @@ fun TransactionEditorSheet(
         feeCents: Long?,
         subcategory: String?,
         tags: List<String>,
-        clientRequestId: String?
+        clientRequestId: String?,
+        originalCurrencyCode: String?,
+        originalAmountCents: Long?,
+        exchangeRate: Double?
     ) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit
@@ -116,7 +126,12 @@ fun TransactionEditorSheet(
 
     var type by remember { mutableStateOf(existing?.transactionType ?: initialType) }
     var amountText by remember {
-        mutableStateOf(existing?.let { FormatUtils.centsToInputString(it.amountCents) } ?: "")
+        mutableStateOf(
+            existing?.let {
+                val initCents = it.originalAmountCents ?: it.amountCents
+                FormatUtils.centsToInputString(initCents)
+            } ?: ""
+        )
     }
     var feeText by remember {
         mutableStateOf(existing?.feeCents?.takeIf { it > 0L }?.let { FormatUtils.centsToInputString(it) } ?: "")
@@ -142,6 +157,14 @@ fun TransactionEditorSheet(
             existing?.toAccountId?.takeIf { id -> accounts.any { it.id == id } }
                 ?: accounts.firstOrNull { it.id != accountId }?.id.orEmpty()
         )
+    }
+    val selectedAccount = remember(accountId, accounts) { accounts.firstOrNull { it.id == accountId } }
+    val accountCurrencyCode = selectedAccount?.effectiveCurrencyCode(profileCurrencyCode) ?: profileCurrencyCode
+    var entryCurrencyCode by remember(accountId) {
+        mutableStateOf(existing?.originalCurrencyCode ?: accountCurrencyCode)
+    }
+    var manualFxRateText by remember {
+        mutableStateOf(existing?.exchangeRate?.let { String.format(Locale.US, "%.4f", it) } ?: "")
     }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
     var tagsText by remember { mutableStateOf(existing?.tags?.joinToString(", ").orEmpty()) }
@@ -234,6 +257,20 @@ fun TransactionEditorSheet(
                 }
             )
 
+            val displayEntrySymbol = CurrencyConversionEngine.symbolForCode(entryCurrencyCode)
+            val isForeignEntry = entryCurrencyCode != accountCurrencyCode
+            val autoFxRate = remember(entryCurrencyCode, accountCurrencyCode, fxRates) {
+                CurrencyConversionEngine.computeRate(entryCurrencyCode, accountCurrencyCode, fxRates)
+            }
+            val effectiveFxRate = remember(isForeignEntry, manualFxRateText, autoFxRate) {
+                if (!isForeignEntry) null
+                else manualFxRateText.replace(",", ".").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: autoFxRate
+            }
+            val rawEntryCents = FormatUtils.parseAmountToCents(amountText) ?: 0L
+            val convertedPreviewCents = if (isForeignEntry && effectiveFxRate != null && rawEntryCents > 0L) {
+                (rawEntryCents.toDouble() * effectiveFxRate).roundToLong()
+            } else null
+
             // Large Amount Readout + Calculator-Style Numeric Keypad (3-tap flow)
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -250,7 +287,7 @@ fun TransactionEditorSheet(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (amountText.isBlank()) "$currencySymbol 0.00" else "$currencySymbol $amountText",
+                        text = if (amountText.isBlank()) "$displayEntrySymbol 0.00" else "$displayEntrySymbol $amountText",
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontSize = 36.sp,
                             fontWeight = FontWeight.Bold,
@@ -262,6 +299,20 @@ fun TransactionEditorSheet(
                             TransactionType.TRANSFER -> MaterialTheme.colorScheme.onSurface
                         }
                     )
+                    if (isForeignEntry && convertedPreviewCents != null) {
+                        val accSymbol = CurrencyConversionEngine.symbolForCode(accountCurrencyCode)
+                        Text(
+                            text = "≈ ${FormatUtils.formatMoney(convertedPreviewCents, accSymbol)} $accountCurrencyCode (1 $entryCurrencyCode = ${String.format(Locale.US, "%.4f", effectiveFxRate)})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else if (isForeignEntry) {
+                        Text(
+                            text = "Ingresa tipo de cambio hacia $accountCurrencyCode",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     if (showSavedBadge) {
                         Spacer(Modifier.height(6.dp))
                         SaveSuccessBadge()
@@ -276,6 +327,42 @@ fun TransactionEditorSheet(
                     errorMsg = null
                 }
             )
+
+            // Entry currency selector (Task 2.5 Multi-currency entry)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Moneda del movimiento ($entryCurrencyCode)", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SupportedCurrencies.take(8).forEach { cur ->
+                        FilterChip(
+                            selected = entryCurrencyCode == cur.code,
+                            onClick = {
+                                entryCurrencyCode = cur.code
+                                manualFxRateText = ""
+                                errorMsg = null
+                            },
+                            label = { Text("${cur.symbol} ${cur.code}") },
+                            modifier = Modifier.testTag("tx_currency_chip_${cur.code}")
+                        )
+                    }
+                }
+                if (isForeignEntry) {
+                    OutlinedTextField(
+                        value = manualFxRateText,
+                        onValueChange = { manualFxRateText = it; errorMsg = null },
+                        label = {
+                            Text(
+                                autoFxRate?.let {
+                                    "Tasa $entryCurrencyCode → $accountCurrencyCode (auto: ${String.format(Locale.US, "%.4f", it)})"
+                                } ?: "Tasa manual $entryCurrencyCode → $accountCurrencyCode"
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("tx_manual_fx_input")
+                    )
+                }
+            }
 
             // Account selection
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -390,6 +477,33 @@ fun TransactionEditorSheet(
                     .testTag("tx_note_input")
             )
 
+            val suggestedCategoryKey = remember(note, type, historyTransactions) {
+                com.caudal.emmanuelmx.domain.TransactionSearchEngine.suggestCategoryForNote(
+                    note = note,
+                    type = type,
+                    history = historyTransactions
+                )
+            }
+            if (suggestedCategoryKey != null && suggestedCategoryKey != categoryKey && type != TransactionType.TRANSFER) {
+                val suggestedCat = remember(suggestedCategoryKey, customCategories) {
+                    CategoryCatalog.find(suggestedCategoryKey, customCategories)
+                }
+                FilterChip(
+                    selected = false,
+                    onClick = { categoryKey = suggestedCategoryKey },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = suggestedCat.icon,
+                            contentDescription = null,
+                            tint = suggestedCat.color,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Sugerencia: ${suggestedCat.label}") },
+                    modifier = Modifier.testTag("tx_smart_category_suggestion")
+                )
+            }
+
             OutlinedTextField(
                 value = tagsText,
                 onValueChange = { tagsText = it },
@@ -451,8 +565,15 @@ fun TransactionEditorSheet(
                         .filter { it.isNotEmpty() }
                         .distinctBy { it.lowercase() }
                         .take(10)
+                    val finalAccountAmountCents = if (isForeignEntry) {
+                        if (cents != null && cents > 0L && effectiveFxRate != null) {
+                            (cents.toDouble() * effectiveFxRate).roundToLong()
+                        } else null
+                    } else cents
                     when {
                         cents == null || cents <= 0L -> errorMsg = "Ingresa un monto válido mayor que cero."
+                        isForeignEntry && (effectiveFxRate == null || finalAccountAmountCents == null || finalAccountAmountCents <= 0L) ->
+                            errorMsg = "Ingresa una tasa de cambio válida para convertir a $accountCurrencyCode."
                         accountId.isBlank() -> errorMsg = "Selecciona una cuenta."
                         type == TransactionType.TRANSFER && (toAccountId.isBlank() || toAccountId == accountId) ->
                             errorMsg = "Selecciona una cuenta destino diferente."
@@ -462,7 +583,7 @@ fun TransactionEditorSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onSave(
                                 type,
-                                cents,
+                                finalAccountAmountCents!!,
                                 if (type == TransactionType.TRANSFER) "TRANSFER" else categoryKey,
                                 accountId,
                                 if (type == TransactionType.TRANSFER) toAccountId else null,
@@ -471,7 +592,10 @@ fun TransactionEditorSheet(
                                 feeCents,
                                 subcategory.trim().takeIf { it.isNotEmpty() },
                                 parsedTags,
-                                if (existing == null) clientRequestId else existing.clientRequestId
+                                if (existing == null) clientRequestId else existing.clientRequestId,
+                                if (isForeignEntry) entryCurrencyCode else null,
+                                if (isForeignEntry) cents else null,
+                                if (isForeignEntry) effectiveFxRate else null
                             )
                         }
                     }
@@ -499,6 +623,7 @@ fun AccountEditorSheet(
     hasTransactions: Boolean,
     goals: List<SavingsGoal>,
     currencySymbol: String,
+    profileCurrencyCode: String = "USD",
     onSave: (
         name: String,
         type: AccountType,
@@ -511,7 +636,8 @@ fun AccountEditorSheet(
         statementDay: Long?,
         paymentDueDay: Long?,
         investmentKind: String?,
-        linkedGoalId: String?
+        linkedGoalId: String?,
+        currencyCode: String?
     ) -> Unit,
     onToggleArchive: ((Boolean) -> Unit)?,
     onDelete: (() -> Unit)?,
@@ -520,6 +646,10 @@ fun AccountEditorSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var type by remember { mutableStateOf(existing?.accountType ?: AccountType.CHECKING) }
+    var accountCurrencyCode by remember {
+        mutableStateOf(existing?.effectiveCurrencyCode(profileCurrencyCode) ?: profileCurrencyCode)
+    }
+    val accountSymbol = CurrencyConversionEngine.symbolForCode(accountCurrencyCode)
     var balanceText by remember {
         mutableStateOf(
             existing?.let {
@@ -639,13 +769,27 @@ fun AccountEditorSheet(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Moneda de la cuenta ($accountCurrencyCode)", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SupportedCurrencies.forEach { cur ->
+                        FilterChip(
+                            selected = accountCurrencyCode == cur.code,
+                            onClick = { accountCurrencyCode = cur.code },
+                            label = { Text("${cur.symbol} ${cur.code}") },
+                            modifier = Modifier.testTag("account_currency_chip_${cur.code}")
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = balanceText,
                 onValueChange = { balanceText = it; errorMsg = null },
                 label = {
                     Text(
-                        if (type == AccountType.CREDIT_CARD) "Saldo actual ($currencySymbol, negativo si debes)"
-                        else "Saldo actual ($currencySymbol)"
+                        if (type == AccountType.CREDIT_CARD) "Saldo actual ($accountSymbol $accountCurrencyCode, negativo si debes)"
+                        else "Saldo actual ($accountSymbol $accountCurrencyCode)"
                     )
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -670,7 +814,7 @@ fun AccountEditorSheet(
                 OutlinedTextField(
                     value = creditLimitText,
                     onValueChange = { creditLimitText = it },
-                    label = { Text("Límite de crédito ($currencySymbol, opcional)") },
+                    label = { Text("Límite de crédito ($accountSymbol $accountCurrencyCode, opcional)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -780,7 +924,8 @@ fun AccountEditorSheet(
                             if (type == AccountType.CREDIT_CARD) statementDay else null,
                             if (type == AccountType.CREDIT_CARD) paymentDueDay else null,
                             if (type == AccountType.INVESTMENT) investmentKind else null,
-                            if (type == AccountType.SAVINGS) linkedGoalId else null
+                            if (type == AccountType.SAVINGS) linkedGoalId else null,
+                            accountCurrencyCode
                         )
                     }
                 },

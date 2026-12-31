@@ -44,7 +44,7 @@ import com.caudal.emmanuelmx.data.CategoryCatalog
 import com.caudal.emmanuelmx.data.Debt
 import com.caudal.emmanuelmx.data.DebtDirection
 import com.caudal.emmanuelmx.data.DebtPayoffStrategy
-import com.caudal.emmanuelmx.data.FinanceCalculations
+import com.caudal.emmanuelmx.domain.FinanceCalculations
 import com.caudal.emmanuelmx.data.FormatUtils
 import com.caudal.emmanuelmx.data.SavingsGoal
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
@@ -110,26 +110,38 @@ fun AccountsScreen(
             0 -> {
                 item {
                     EditorialCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Activos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    text = FormatUtils.formatMoney(data.totalAssetsCents, data.currencySymbol, data.hideBalances),
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = semantics.income
-                                )
+                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("Activos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = FormatUtils.formatMoney(data.totalAssetsCents, data.currencySymbol, data.hideBalances),
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = semantics.income
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Pasivos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = FormatUtils.formatMoney(data.totalLiabilitiesCents, data.currencySymbol, data.hideBalances),
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = semantics.expense
+                                    )
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Pasivos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (data.hasMixedCurrencies) {
+                                val fxNote = if (data.consolidatedNetWorth.missingRateCurrencies.isEmpty()) {
+                                    "Patrimonio consolidado en ${data.profile.currencyCode}"
+                                } else {
+                                    "Consolidado en ${data.profile.currencyCode} · Sin tasa para: ${data.consolidatedNetWorth.missingRateCurrencies.joinToString()}"
+                                }
                                 Text(
-                                    text = FormatUtils.formatMoney(data.totalLiabilitiesCents, data.currencySymbol, data.hideBalances),
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = semantics.expense
+                                    text = fxNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -160,10 +172,21 @@ fun AccountsScreen(
                         val linkedGoalName = account.linkedGoalId?.let { gid ->
                             data.goals.firstOrNull { it.id == gid }?.name
                         }
+                        val accCur = account.effectiveCurrencyCode(data.profile.currencyCode)
+                        val accSymbol = data.accountCurrencySymbol(account)
+                        val convertedCents = if (accCur != data.profile.currencyCode) {
+                            com.caudal.emmanuelmx.domain.CurrencyConversionEngine.convertCents(
+                                account.balanceCents, accCur, data.profile.currencyCode, data.fxSnapshot.usdRates
+                            )
+                        } else null
                         AccountDetailCard(
                             account = account,
                             linkedGoalName = linkedGoalName,
-                            currencySymbol = data.currencySymbol,
+                            currencySymbol = accSymbol,
+                            accountCurrencyCode = accCur,
+                            baseCurrencyCode = data.profile.currencyCode,
+                            baseCurrencySymbol = data.currencySymbol,
+                            convertedBaseCents = convertedCents,
                             hideBalances = data.hideBalances,
                             onClick = { onEditAccount(account) }
                         )
@@ -351,6 +374,10 @@ private fun AccountDetailCard(
     account: Account,
     linkedGoalName: String?,
     currencySymbol: String,
+    accountCurrencyCode: String,
+    baseCurrencyCode: String,
+    baseCurrencySymbol: String,
+    convertedBaseCents: Long?,
     hideBalances: Boolean,
     onClick: () -> Unit
 ) {
@@ -379,6 +406,7 @@ private fun AccountDetailCard(
                     )
                     val subtitle = buildString {
                         append(account.accountType.label)
+                        if (accountCurrencyCode != baseCurrencyCode) append(" · $accountCurrencyCode")
                         if (!account.referenceNumber.isNullOrBlank()) append(" · ${account.referenceNumber}")
                         if (!account.investmentKind.isNullOrBlank()) append(" · ${account.investmentKind}")
                         if (!linkedGoalName.isNullOrBlank()) append(" · Meta: $linkedGoalName")
@@ -399,12 +427,21 @@ private fun AccountDetailCard(
                         )
                     }
                 }
-                Text(
-                    text = FormatUtils.formatMoney(account.balanceCents, currencySymbol, hideBalances),
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.Bold,
-                    color = if (account.balanceCents < 0) semantics.expense else MaterialTheme.colorScheme.onSurface
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = FormatUtils.formatMoney(account.balanceCents, currencySymbol, hideBalances),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = if (account.balanceCents < 0) semantics.expense else MaterialTheme.colorScheme.onSurface
+                    )
+                    if (convertedBaseCents != null) {
+                        Text(
+                            text = "≈ ${FormatUtils.formatMoney(convertedBaseCents, baseCurrencySymbol, hideBalances)} $baseCurrencyCode",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             if (account.accountType == AccountType.CREDIT_CARD) {

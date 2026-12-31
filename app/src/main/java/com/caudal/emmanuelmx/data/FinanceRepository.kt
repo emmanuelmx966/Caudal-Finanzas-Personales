@@ -303,7 +303,8 @@ class FinanceRepository @Inject constructor(
         statementDay: Long?,
         paymentDueDay: Long?,
         investmentKind: String?,
-        linkedGoalId: String?
+        linkedGoalId: String?,
+        currencyCode: String?
     ): Result<Unit> {
         var path = "users/$userId/accounts"
         return try {
@@ -313,6 +314,7 @@ class FinanceRepository @Inject constructor(
             val safeBalance = balanceCents.coerceIn(-1_000_000_000_000L, 1_000_000_000_000L)
             val docRef = if (accountId.isNullOrBlank()) accountsCol(userId).document() else accountsCol(userId).document(accountId)
             path = docRef.path
+            val safeCurrency = currencyCode?.trim()?.uppercase()?.takeIf { it.length == 3 && it.all(Char::isLetter) }
 
             val payload = mapOf<String, Any?>(
                 "name" to cleanName,
@@ -327,6 +329,7 @@ class FinanceRepository @Inject constructor(
                 "paymentDueDay" to if (type == AccountType.CREDIT_CARD) paymentDueDay?.coerceIn(1L, 31L) else null,
                 "investmentKind" to if (type == AccountType.INVESTMENT) investmentKind?.trim()?.take(40)?.takeIf { it.isNotEmpty() } else null,
                 "linkedGoalId" to if (type == AccountType.SAVINGS) linkedGoalId?.takeIf { it.isNotBlank() } else null,
+                "currencyCode" to safeCurrency,
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null } as Map<String, Any>
 
@@ -407,7 +410,10 @@ class FinanceRepository @Inject constructor(
         subcategory: String?,
         tags: List<String>,
         recurringId: String?,
-        clientRequestId: String
+        clientRequestId: String,
+        originalCurrencyCode: String?,
+        originalAmountCents: Long?,
+        exchangeRate: Double?
     ): Result<Unit> {
         var path = "users/$userId/transactions"
         return try {
@@ -468,6 +474,10 @@ class FinanceRepository @Inject constructor(
             }
 
             val cleanTags = tags.map { it.trim().take(24) }.filter { it.isNotEmpty() }.distinct().take(10)
+            val safeOrigCurrency = originalCurrencyCode?.trim()?.uppercase()?.takeIf { it.length == 3 && it.all(Char::isLetter) }
+            val safeOrigAmount = originalAmountCents?.takeIf { it > 0L && safeOrigCurrency != null }
+            val safeFxRate = exchangeRate?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000.0 && safeOrigCurrency != null }
+
             val payload = mapOf<String, Any?>(
                 "type" to type.name,
                 "amountCents" to amountCents,
@@ -480,6 +490,9 @@ class FinanceRepository @Inject constructor(
                 "feeCents" to if (type == TransactionType.TRANSFER && safeFee > 0L) safeFee else null,
                 "subcategory" to subcategory?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
                 "tags" to cleanTags,
+                "originalCurrencyCode" to safeOrigCurrency,
+                "originalAmountCents" to safeOrigAmount,
+                "exchangeRate" to safeFxRate,
                 "deleted" to false,
                 "clientRequestId" to safeReqId?.takeIf { it.isNotBlank() },
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1231,6 +1244,118 @@ class FinanceRepository @Inject constructor(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun restoreBackupJson(userId: String, plainJson: String): Result<Int> {
+        val path = "users/$userId"
+        return try {
+            requireUserId(userId)
+            val root = org.json.JSONObject(plainJson)
+            require(root.optString("app") == "Caudal") { "El archivo no pertenece a un respaldo de Caudal." }
+            var restoredCount = 0
+
+            val existingAccounts = accountsCol(userId).get().await().documents.mapNotNull {
+                it.toObject(Account::class.java)
+            }.filter { !it.deleted }
+            val accountNameToId = existingAccounts.associate { it.name.lowercase() to it.id }.toMutableMap()
+            val backupAccountIdToTargetId = mutableMapOf<String, String>()
+
+            val accArr = root.optJSONArray("accounts")
+            if (accArr != null) {
+                for (i in 0 until accArr.length()) {
+                    val obj = accArr.getJSONObject(i)
+                    val oldId = obj.optString("id")
+                    val name = obj.optString("name").trim().take(60)
+                    if (name.isEmpty()) continue
+                    val existingId = accountNameToId[name.lowercase()]
+                    if (existingId != null) {
+                        if (oldId.isNotBlank()) backupAccountIdToTargetId[oldId] = existingId
+                    } else {
+                        val ref = accountsCol(userId).document()
+                        val accType = AccountType.fromRaw(obj.optString("type"))
+                        val curCode = obj.optString("currencyCode").takeIf { it.length == 3 }
+                        val payload = mapOf<String, Any?>(
+                            "name" to name,
+                            "type" to accType.name,
+                            "balanceCents" to obj.optLong("balanceCents", 0L).coerceIn(-1_000_000_000_000L, 1_000_000_000_000L),
+                            "colorHex" to obj.optString("colorHex", accType.defaultColorHex).ifBlank { accType.defaultColorHex },
+                            "iconKey" to accType.defaultIconKey,
+                            "includedInNetWorth" to true,
+                            "archived" to obj.optBoolean("archived", false),
+                            "currencyCode" to curCode,
+                            "deleted" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ).filterValues { it != null } as Map<String, Any>
+                        ref.set(payload).await()
+                        accountNameToId[name.lowercase()] = ref.id
+                        if (oldId.isNotBlank()) backupAccountIdToTargetId[oldId] = ref.id
+                        restoredCount++
+                    }
+                }
+            }
+
+            val fallbackAccountId = accountNameToId.values.firstOrNull().orEmpty()
+            val txArr = root.optJSONArray("transactions")
+            if (txArr != null && fallbackAccountId.isNotBlank()) {
+                val existingTxDocs = transactionsCol(userId).get().await().documents
+                val existingIds = existingTxDocs.flatMap { doc ->
+                    listOfNotNull(doc.id, doc.getString("clientRequestId"))
+                }.toSet()
+
+                for (i in 0 until txArr.length()) {
+                    val obj = txArr.getJSONObject(i)
+                    if (obj.optBoolean("deleted", false)) continue
+                    val rawKey = obj.optString("idempotency_key")
+                    val safeReqId = sanitizeRequestId(rawKey.ifBlank { "rst_${UUID.randomUUID().toString().replace("-", "").take(16)}" })
+                    if (safeReqId in existingIds) continue
+                    val amount = obj.optLong("amountCents", 0L)
+                    if (amount <= 0L) continue
+                    val origAccId = obj.optString("accountId")
+                    val targetAccId = backupAccountIdToTargetId[origAccId] ?: fallbackAccountId
+                    val txType = TransactionType.fromRaw(obj.optString("type"))
+                    if (txType == TransactionType.TRANSFER) continue
+                    val tagsJson = obj.optJSONArray("tags")
+                    val tags = buildList {
+                        if (tagsJson != null) {
+                            for (t in 0 until tagsJson.length()) {
+                                val tag = tagsJson.optString(t).trim().take(24)
+                                if (tag.isNotEmpty()) add(tag)
+                            }
+                        }
+                    }.distinct().take(10)
+                    val origCur = obj.optString("originalCurrencyCode").takeIf { it.length == 3 && it != "null" }
+                    val origAmt = obj.optLong("originalAmountCents", -1L).takeIf { it > 0L && origCur != null }
+                    val fxRate = obj.optDouble("exchangeRate", -1.0).takeIf { it.isFinite() && it > 0.0 && origCur != null }
+
+                    val payload = mapOf<String, Any?>(
+                        "type" to txType.name,
+                        "amountCents" to amount,
+                        "categoryKey" to obj.optString("categoryKey", "OTHER_EXPENSE").ifBlank { "OTHER_EXPENSE" },
+                        "accountId" to targetAccId,
+                        "note" to obj.optString("note").take(200),
+                        "dateMillis" to obj.optLong("dateMillis", System.currentTimeMillis()).coerceIn(0L, 4_102_444_800_000L),
+                        "tags" to tags,
+                        "originalCurrencyCode" to origCur,
+                        "originalAmountCents" to origAmt,
+                        "exchangeRate" to fxRate,
+                        "deleted" to false,
+                        "clientRequestId" to safeReqId,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null } as Map<String, Any>
+                    transactionsCol(userId).document(safeReqId).set(payload).await()
+                    restoredCount++
+                }
+            }
+
+            Result.success(restoredCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

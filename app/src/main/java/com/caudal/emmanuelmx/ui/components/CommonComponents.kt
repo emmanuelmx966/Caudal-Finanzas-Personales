@@ -343,13 +343,24 @@ fun TransactionRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (hideBalances) "$currencySymbol •••" else "$prefix${FormatUtils.formatMoney(tx.amountCents, currencySymbol)}",
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.Bold,
-            color = amountColor,
-            maxLines = 1
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = if (hideBalances) "$currencySymbol •••" else "$prefix${FormatUtils.formatMoney(tx.amountCents, currencySymbol)}",
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = amountColor,
+                maxLines = 1
+            )
+            if (tx.originalCurrencyCode != null && tx.originalAmountCents != null && tx.originalAmountCents > 0L) {
+                val origSym = com.caudal.emmanuelmx.domain.CurrencyConversionEngine.symbolForCode(tx.originalCurrencyCode)
+                Text(
+                    text = if (hideBalances) "${tx.originalCurrencyCode} •••" else "${FormatUtils.formatMoney(tx.originalAmountCents, origSym)} ${tx.originalCurrencyCode}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
