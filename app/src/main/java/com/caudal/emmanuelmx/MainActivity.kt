@@ -1,0 +1,198 @@
+package com.caudal.emmanuelmx
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.credentials.CredentialManager
+import androidx.fragment.app.FragmentActivity
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.caudal.emmanuelmx.data.LocalSecuritySettings
+import com.caudal.emmanuelmx.data.SecurityPreferences
+import com.caudal.emmanuelmx.data.ThemeMode
+import com.caudal.emmanuelmx.data.authStateFlow
+import com.caudal.emmanuelmx.data.signOut
+import com.caudal.emmanuelmx.ui.CaudalApp
+import com.caudal.emmanuelmx.ui.FinanceViewModel
+import com.caudal.emmanuelmx.ui.screens.AuthScreen
+import com.caudal.emmanuelmx.ui.screens.LockScreen
+import com.caudal.emmanuelmx.ui.theme.CaudalTheme
+import com.google.firebase.auth.FirebaseAuth
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@AndroidEntryPoint
+class MainActivity : FragmentActivity() {
+
+    @Inject
+    lateinit var securityPrefs: SecurityPreferences
+
+    @Inject
+    lateinit var firebaseAuth: FirebaseAuth
+
+    @Inject
+    lateinit var credentialManager: CredentialManager
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val securitySettings by securityPrefs.settings.collectAsStateWithLifecycle(
+                initialValue = LocalSecuritySettings()
+            )
+            var themeMode by remember { mutableStateOf(ThemeMode.SYSTEM) }
+
+            LaunchedEffect(securitySettings.flagSecureEnabled) {
+                if (securitySettings.flagSecureEnabled) {
+                    window.setFlags(
+                        WindowManager.LayoutParams.FLAG_SECURE,
+                        WindowManager.LayoutParams.FLAG_SECURE
+                    )
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
+            val darkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            val fontScaleMultiplier = when (securitySettings.fontScaleKey) {
+                "SMALL" -> 0.9f
+                "LARGE" -> 1.15f
+                else -> 1.0f
+            }
+            val baseDensity = LocalDensity.current
+
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    density = baseDensity.density,
+                    fontScale = baseDensity.fontScale * fontScaleMultiplier
+                )
+            ) {
+                CaudalTheme(darkTheme = darkTheme) {
+                    AppContent(
+                        auth = firebaseAuth,
+                        credentialManager = credentialManager,
+                        securityPrefs = securityPrefs,
+                        securitySettings = securitySettings,
+                        onThemeModeChanged = { themeMode = it }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppContent(
+    auth: FirebaseAuth,
+    credentialManager: CredentialManager,
+    securityPrefs: SecurityPreferences,
+    securitySettings: LocalSecuritySettings,
+    onThemeModeChanged: (ThemeMode) -> Unit
+) {
+    val currentUser by auth.authStateFlow()
+        .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+    val scope = rememberCoroutineScope()
+
+    val lockEnabled = securitySettings.biometricEnabled || securitySettings.hasPin
+    var isLocked by remember { mutableStateOf(false) }
+    var initializedLock by remember { mutableStateOf(false) }
+    var lastBackgroundAt by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(lockEnabled, user?.uid) {
+        if (user != null && !initializedLock) {
+            isLocked = lockEnabled
+            initializedLock = true
+        } else if (user == null) {
+            isLocked = false
+            initializedLock = false
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, lockEnabled, securitySettings.autoLockMinutes) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    lastBackgroundAt = System.currentTimeMillis()
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (lockEnabled && lastBackgroundAt > 0L) {
+                        val elapsed = System.currentTimeMillis() - lastBackgroundAt
+                        val timeoutMs = securitySettings.autoLockMinutes * 60_000L
+                        if (elapsed >= timeoutMs) {
+                            isLocked = true
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+    } else if (isLocked && lockEnabled) {
+        LockScreen(
+            biometricEnabled = securitySettings.biometricEnabled,
+            hasPin = securitySettings.hasPin,
+            onVerifyPin = { raw -> securityPrefs.verifyPin(raw, securitySettings.pinHash) },
+            onUnlocked = {
+                isLocked = false
+                lastBackgroundAt = 0L
+            },
+            onSignOutFallback = {
+                signOut(credentialManager = credentialManager, scope = scope)
+            }
+        )
+    } else {
+        key(user.uid) {
+            val viewModel = hiltViewModel<FinanceViewModel, FinanceViewModel.Factory>(
+                key = user.uid
+            ) { factory ->
+                factory.create(
+                    currentUserId = user.uid,
+                    initialDisplayName = user.displayName.orEmpty(),
+                    initialEmail = user.email
+                )
+            }
+            CaudalApp(
+                viewModel = viewModel,
+                securitySettings = securitySettings,
+                onThemeModeChanged = onThemeModeChanged,
+                onToggleBiometric = { scope.launch { securityPrefs.setBiometricEnabled(it) } },
+                onSavePin = { scope.launch { securityPrefs.setPin(it) } },
+                onRemovePin = { scope.launch { securityPrefs.setPin("") } },
+                onUpdateAutoLockMinutes = { scope.launch { securityPrefs.setAutoLockMinutes(it) } },
+                onToggleFlagSecure = { scope.launch { securityPrefs.setFlagSecureEnabled(it) } },
+                onUpdateFontScale = { scope.launch { securityPrefs.setFontScaleKey(it) } },
+                onCompleteOnboarding = { scope.launch { securityPrefs.setOnboardingCompleted(true) } }
+            )
+        }
+    }
+}

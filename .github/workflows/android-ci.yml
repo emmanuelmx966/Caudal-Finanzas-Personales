@@ -1,0 +1,66 @@
+name: Caudal Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build, Test, Lint & R8 Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read Single Source of Truth Version (gradle.properties)
+        id: app_version
+        run: |
+          VERSION_CODE=$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d'=' -f2)
+          VERSION_NAME=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d'=' -f2)
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Caudal version: ${VERSION_NAME} (code ${VERSION_CODE})"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
+
+      - name: Resolve dependencies
+        run: ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon
+
+      - name: Run unit & Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Run Android Lint static analysis
+        run: ./gradlew :app:lintDebug --no-daemon
+
+      - name: Verify R8 obfuscation & shrinking (release)
+        run: ./gradlew :app:minifyReleaseWithR8 --no-daemon
+
+      - name: Assemble debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Upload versioned debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: caudal-v${{ steps.app_version.outputs.name }}-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
