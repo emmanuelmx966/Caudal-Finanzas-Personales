@@ -20,6 +20,10 @@
     <string name="auth_feature_analytics">Análisis visual</string>
     <string name="auth_privacy_note">Tus datos son privados y solo tú puedes acceder a ellos.</string>
 
+    <!-- 🔐 Cliente Web de Google Sign-In (requerido por AuthManager.kt) -->
+    <!-- Obtén este valor en: Firebase Console → caudal-produccion → Authentication → Sign-in method → Google → Web SDK configuration → Web client ID -->
+    <string name="default_web_client_id" translatable="false">563625078596-hkdr2bs7rs11naudspbgodgvb3s4qsub.apps.googleusercontent.com</string>
+
     <!-- Acciones comunes -->
     <string name="action_save">Guardar</string>
     <string name="action_cancel">Cancelar</string>

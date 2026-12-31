@@ -1,3 +1,4 @@
+# Android Studio / IntelliJ
 *.iml
 .gradle
 .kotlin
@@ -14,15 +15,25 @@
 .externalNativeBuild
 .cxx
 local.properties
+.android-preview/
+
+# Environment secrets
 .env
 .env.*
 !.env.example
+
+# Debug keystore (auto-generated, never commit)
 debug.keystore
-# Never commit signing material: release keystore default is <rootDir>/my-upload-key.jks
+
+# Release signing material (CRITICAL: never commit)
 *.jks
 *.keystore
 my-upload-key.jks
-# Firebase private config must never enter version control
+caudal-release.keystore
+keystore.properties
+
+# Firebase private config (never commit)
 google-services.json
-.android-preview/
+
+# Build artifacts and logs
 *-debug.log

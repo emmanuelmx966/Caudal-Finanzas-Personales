@@ -45,7 +45,8 @@ object EncryptedBackupCrypto {
         }
         // Hardening: reject trivially repetitive passphrases (e.g. "aaaaaaaa")
         // whose entropy is effectively one character.
-        if (passphrase.distinct().size < MIN_DISTINCT_CHARS) {
+        // FIX: String doesn't have distinct(), use toSet() which is a collection of unique chars.
+        if (passphrase.toSet().size < MIN_DISTINCT_CHARS) {
             return Result.failure(
                 IllegalArgumentException(
                     "La contraseña del respaldo es demasiado repetitiva: usa caracteres variados."

@@ -29,10 +29,20 @@ object FinanceCalculations {
         val activeDebts = debts.filter { !it.deleted }
         // Saturating sums: plain Long addition wraps on overflow (corrupted data,
         // tampered FX caches), which would silently report an absurd net worth.
-        val assets = activeIncluded.filter { it.balanceCents > 0L }.fold(0L, ::addSaturating) +
-            activeDebts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.fold(0L, ::addSaturating)
-        val liabilities = activeIncluded.filter { it.balanceCents < 0L }.fold(0L, ::addSaturating) +
-            activeDebts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.fold(0L, ::addSaturating)
+        // FIX: fold requires (Acc, Element) -> Acc, so we use explicit lambdas
+        // that extract the numeric value before calling addSaturating.
+        val assets = activeIncluded
+            .filter { it.balanceCents > 0L }
+            .fold(0L) { acc, account -> addSaturating(acc, account.balanceCents) } +
+            activeDebts
+                .filter { it.debtDirection == DebtDirection.OWED_TO_ME }
+                .fold(0L) { acc, debt -> addSaturating(acc, debt.remainingAmountCents) }
+        val liabilities = activeIncluded
+            .filter { it.balanceCents < 0L }
+            .fold(0L) { acc, account -> addSaturating(acc, -account.balanceCents) } +
+            activeDebts
+                .filter { it.debtDirection == DebtDirection.OWED_BY_ME }
+                .fold(0L) { acc, debt -> addSaturating(acc, debt.remainingAmountCents) }
         return Triple(assets, liabilities, addSaturating(assets, -liabilities))
     }
 
