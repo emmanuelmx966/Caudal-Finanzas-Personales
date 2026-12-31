@@ -126,7 +126,11 @@ class DomainCalculationsEdgeCaseTest {
         )
         assertEquals(29, feb2024.size)
         assertEquals(120_000L, feb2024[28]!!.projectedBalanceCents)
-        assertEquals(115_000L, feb2024[29]!!.projectedBalanceCents)
+        // Post-dated real expense (tx1, Feb 29) and the scheduled bill both count
+        // toward the projection now: projectedBalance[29] - projectedBalance[28]
+        // equals dayNetDeltaCents (previously the real transaction was shown in
+        // dayNetDeltaCents but silently excluded from the projected balance).
+        assertEquals(100_000L, feb2024[29]!!.projectedBalanceCents)
         assertEquals(-20_000L, feb2024[29]!!.dayNetDeltaCents)
         assertTrue(feb2024[29]!!.hasActivity)
         assertTrue(feb2024[29]!!.isPositive)

@@ -166,17 +166,39 @@ class GoogleDriveBackupService(
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     error("No se pudo descargar el respaldo desde Drive (${resp.code}).")
                 }
-                raw
+                // Fail fast on declared size, then stream with a hard cap so a
+                // corrupt/oversized Drive file cannot exhaust app memory.
+                resp.header("Content-Length")?.toLongOrNull()?.let { declared ->
+                    require(declared <= MAX_BACKUP_BYTES) {
+                        "El respaldo en Drive supera el tamaño máximo soportado."
+                    }
+                }
+                val body = resp.body ?: error("Respuesta vacía de Google Drive.")
+                val buffer = okio.Buffer()
+                body.source().use { source ->
+                    var total = 0L
+                    while (true) {
+                        val read = source.read(buffer, 64L * 1024L)
+                        if (read == -1L) break
+                        total += read
+                        require(total <= MAX_BACKUP_BYTES) {
+                            "El respaldo en Drive supera el tamaño máximo soportado."
+                        }
+                    }
+                }
+                buffer.readUtf8()
             }
         }
     }
 
     companion object {
         const val SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+
+        /** Hard cap for downloadable encrypted backups (32 MiB). */
+        const val MAX_BACKUP_BYTES: Long = 32L * 1024L * 1024L
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

@@ -653,44 +653,55 @@ class FinanceRepository @Inject constructor(
             requireUserId(userId)
             require(accountId.isNotBlank())
             if (rows.isEmpty()) return Result.success(Unit)
-            val batch = db.batch()
             var netDelta = 0L
-            rows.take(150).forEach { row ->
-                val reqId = sanitizeRequestId(
-                    row.idempotencyKey.takeIf { it.isNotBlank() }
-                        ?: "imp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-                )
-                val ref = transactionsCol(userId).document(reqId)
-                if (!ref.get().await().exists()) {
-                    batch.set(
-                        ref,
-                        mapOf(
-                            "type" to row.type.name,
-                            "amountCents" to row.amountCents,
-                            "categoryKey" to row.categoryKey,
-                            "accountId" to accountId,
-                            "note" to row.note,
-                            "dateMillis" to row.dateMillis,
-                            "tags" to row.tags,
-                            "deleted" to false,
-                            "clientRequestId" to reqId,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+            // Process in Firestore-safe chunks (max 150 writes per batch) instead of
+            // silently truncating larger imports; cross-chunk duplicate keys are
+            // also guarded since the per-batch get() check cannot see uncommitted
+            // writes from the same run.
+            val seenReqIds = mutableSetOf<String>()
+            val chunks = rows.chunked(150)
+            chunks.forEachIndexed { chunkIdx, chunk ->
+                val batch = db.batch()
+                chunk.forEach { row ->
+                    val reqId = sanitizeRequestId(
+                        row.idempotencyKey.takeIf { it.isNotBlank() }
+                            ?: "imp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+                    )
+                    if (seenReqIds.add(reqId)) {
+                        val ref = transactionsCol(userId).document(reqId)
+                        if (!ref.get().await().exists()) {
+                            batch.set(
+                                ref,
+                                mapOf(
+                                    "type" to row.type.name,
+                                    "amountCents" to row.amountCents,
+                                    "categoryKey" to row.categoryKey,
+                                    "accountId" to accountId,
+                                    "note" to row.note,
+                                    "dateMillis" to row.dateMillis,
+                                    "tags" to row.tags,
+                                    "deleted" to false,
+                                    "clientRequestId" to reqId,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            netDelta += if (row.type == TransactionType.INCOME) row.amountCents else -row.amountCents
+                        }
+                    }
+                }
+                // Apply the accumulated balance delta atomically with the final chunk.
+                if (chunkIdx == chunks.lastIndex && netDelta != 0L) {
+                    val accRef = accountsCol(userId).document(accountId)
+                    if (accRef.get().await().exists()) {
+                        batch.update(
+                            accRef,
+                            mapOf("balanceCents" to FieldValue.increment(netDelta), "updatedAt" to FieldValue.serverTimestamp())
                         )
-                    )
-                    netDelta += if (row.type == TransactionType.INCOME) row.amountCents else -row.amountCents
+                    }
                 }
+                batch.commit().await()
             }
-            if (netDelta != 0L) {
-                val accRef = accountsCol(userId).document(accountId)
-                if (accRef.get().await().exists()) {
-                    batch.update(
-                        accRef,
-                        mapOf("balanceCents" to FieldValue.increment(netDelta), "updatedAt" to FieldValue.serverTimestamp())
-                    )
-                }
-            }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1112,7 +1123,15 @@ class FinanceRepository @Inject constructor(
                     mapOf("balanceCents" to FieldValue.increment(delta), "updatedAt" to FieldValue.serverTimestamp())
                 )
             }
-            val nextDue = FormatUtils.nextRecurrenceMillis(bill.nextDueMillis, bill.recurrenceFrequency)
+            // Catch-up: after paying, jump to the first due date strictly in the
+            // future. Without this, a bill left unpaid for N periods would require
+            // N manual payments to become current again.
+            var nextDue = FormatUtils.nextRecurrenceMillis(bill.nextDueMillis, bill.recurrenceFrequency)
+            var catchUpGuard = 0
+            while (nextDue <= System.currentTimeMillis() && catchUpGuard < 480) {
+                nextDue = FormatUtils.nextRecurrenceMillis(nextDue, bill.recurrenceFrequency)
+                catchUpGuard++
+            }
             batch.update(
                 recurringCol(userId).document(bill.id),
                 mapOf("nextDueMillis" to nextDue, "updatedAt" to FieldValue.serverTimestamp())

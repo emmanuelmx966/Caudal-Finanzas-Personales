@@ -43,7 +43,10 @@ class CaudalGlanceWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetDataStore.load(context)
+        // Tolerate a corrupted DataStore file: an empty snapshot is far better than
+        // a broken widget (the previous code let IOException/CorruptionException
+        // escape and fail the render).
+        val snapshot = runCatching { WidgetDataStore.load(context) }.getOrDefault(WidgetSnapshot())
         provideContent {
             GlanceTheme {
                 WidgetContent(snapshot)
@@ -57,6 +60,9 @@ class CaudalGlanceWidget : GlanceAppWidget() {
         val LARGE_SIZE = DpSize(260.dp, 210.dp)
     }
 }
+
+/** A widget older than 24 h may mislead the user: mark it as stale. */
+private const val STALENESS_THRESHOLD_MILLIS = 24L * 60L * 60L * 1000L
 
 @Composable
 private fun WidgetContent(snapshot: WidgetSnapshot) {
@@ -72,6 +78,14 @@ private fun formatWidgetMoney(cents: Long, snapshot: WidgetSnapshot, showSign: B
     if (snapshot.hideBalances) return "••••"
     return FormatUtils.formatMoney(cents, snapshot.currencySymbol, hidden = false, showSign = showSign, decimals = 0)
 }
+
+private fun isStale(snapshot: WidgetSnapshot, nowMillis: Long = System.currentTimeMillis()): Boolean =
+    snapshot.updatedAtMillis > 0L &&
+        (nowMillis - snapshot.updatedAtMillis) > STALENESS_THRESHOLD_MILLIS
+
+/** Privacy: when hideBalances is on, transaction titles are masked as well. */
+private fun safeWidgetTitle(tx: com.caudal.emmanuelmx.widget.WidgetTransactionItem, snapshot: WidgetSnapshot): String =
+    if (snapshot.hideBalances) "Movimiento" else tx.title.ifBlank { "Movimiento" }
 
 @Composable
 private fun SmallWidget(snapshot: WidgetSnapshot) {
@@ -173,7 +187,10 @@ private fun LargeWidget(snapshot: WidgetSnapshot) {
     ) {
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = GlanceModifier.defaultWeight()) {
-                Text("Caudal · Resumen mensual", style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp))
+                Text(
+                    text = if (isStale(snapshot)) "Caudal · Resumen mensual · Desactualizado" else "Caudal · Resumen mensual",
+                    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp)
+                )
                 Text(
                     text = formatWidgetMoney(snapshot.safeToSpendCents, snapshot),
                     style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -220,7 +237,7 @@ private fun LargeWidget(snapshot: WidgetSnapshot) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = tx.title.ifBlank { "Movimiento" },
+                        text = safeWidgetTitle(tx, snapshot),
                         maxLines = 1,
                         style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 12.sp),
                         modifier = GlanceModifier.defaultWeight()

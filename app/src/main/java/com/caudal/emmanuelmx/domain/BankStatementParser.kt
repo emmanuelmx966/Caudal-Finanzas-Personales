@@ -32,6 +32,11 @@ object BankStatementParser {
 
     private val isoDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
+    /** Fallback date-pattern order when no file-level evidence exists. */
+    private val DEFAULT_DATE_PATTERNS = listOf(
+        "yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy", "yyyy/MM/dd"
+    )
+
     private val expenseKeywords: List<Pair<List<String>, String>> = listOf(
         listOf("uber", "didi", "cabify", "lyft", "taxi", "gasolina", "pemex", "shell", "bp ", "estacionamiento", "peaje", "metro") to "TRANSPORT",
         listOf("walmart", "soriana", "chedraui", "costco", "sam's", "superama", "heb", "oxxo", "7-eleven", "supermercado", "mercado") to "GROCERIES",
@@ -117,7 +122,10 @@ object BankStatementParser {
             }
 
             val dtPosted = extractOfxTag(block, "DTPOSTED").orEmpty()
-            val dateMillis = parseOfxDate(dtPosted) ?: System.currentTimeMillis()
+            // Policy: rows without a parseable date are REJECTED (consistent with
+            // the header-CSV path) instead of being silently filed under today's
+            // date, which would pollute the current month's budgets.
+            val dateMillis = parseOfxDate(dtPosted) ?: return@mapNotNull null
             val name = extractOfxTag(block, "NAME").orEmpty().trim()
             val memo = extractOfxTag(block, "MEMO").orEmpty().trim()
             val note = when {
@@ -128,7 +136,7 @@ object BankStatementParser {
             }.take(200)
 
             val fitId = extractOfxTag(block, "FITID").orEmpty().trim()
-            val idempKey = if (fitId.isNotEmpty()) "ofx_${fitId.replace(Regex("\\s+"), "_")}" else ""
+            val idempKey = if (fitId.isNotEmpty()) buildOfxIdempotencyKey(fitId) else ""
             val isDup = isDuplicateRow(idempKey, dateMillis, absCents, note, existingKeys, existingSignatures)
             val categoryKey = inferCategoryKey(
                 explicitCategory = null,
@@ -165,11 +173,13 @@ object BankStatementParser {
     }
 
     private fun decodeXmlEntities(value: String): String =
-        value.replace("&amp;", "&")
-            .replace("&lt;", "<")
+        // Order matters: &amp; must be decoded LAST, otherwise the literal text
+        // "&amp;lt;" would double-decode into "<".
+        value.replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&apos;", "'")
+            .replace("&amp;", "&")
 
     private fun parseOfxDate(raw: String): Long? {
         val digits = raw.takeWhile { it.isDigit() }
@@ -178,15 +188,23 @@ object BankStatementParser {
         val month = digits.substring(4, 6).toIntOrNull() ?: return null
         val day = digits.substring(6, 8).toIntOrNull() ?: return null
         if (month !in 1..12 || day !in 1..31) return null
-        return Calendar.getInstance().apply {
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, month - 1)
-            set(Calendar.DAY_OF_MONTH, day)
-            set(Calendar.HOUR_OF_DAY, 12)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+        return try {
+            val cal = Calendar.getInstance().apply {
+                // Non-lenient: "2026-02-31" must be REJECTED, not silently rolled
+                // over to March 3 by the default lenient calendar.
+                isLenient = false
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, month - 1)
+                set(Calendar.DAY_OF_MONTH, day)
+                set(Calendar.HOUR_OF_DAY, 12)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            cal.timeInMillis
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun parseCsv(
@@ -203,6 +221,8 @@ object BankStatementParser {
             return ParsedStatementResult(StatementFormat.CSV, null, emptyList())
         }
 
+        val datePatterns = datePatternOrderFor(content)
+
         val delimiter = detectDelimiter(lines.first())
         val firstColsRaw = splitDelimitedLine(lines.first(), delimiter)
         val firstCols = firstColsRaw.map { it.trim().lowercase(Locale.ROOT) }
@@ -217,10 +237,12 @@ object BankStatementParser {
             val rows = lines.mapNotNull { line ->
                 val cols = splitDelimitedLine(line, delimiter)
                 if (cols.size < 5) return@mapNotNull null
-                val dateMillis = parseFlexibleDate(cols[0]) ?: System.currentTimeMillis()
+                // Reject rows with unparseable dates (consistent with the
+                // header-CSV path) instead of defaulting them to today.
+                val dateMillis = parseFlexibleDate(cols[0], datePatterns) ?: return@mapNotNull null
                 val rawType = cols[1].trim().lowercase(Locale.ROOT)
                 val type = if (rawType.contains("ingres") || rawType.contains("income")) TransactionType.INCOME else TransactionType.EXPENSE
-                val amountCents = FormatUtils.parseAmountToCents(cols[4])?.let(::abs) ?: return@mapNotNull null
+                val amountCents = parseSignedAmountCents(cols[4])?.let(::abs) ?: return@mapNotNull null
                 if (amountCents <= 0L) return@mapNotNull null
                 val note = cols.getOrNull(5)?.trim().orEmpty().take(200)
                 val tags = cols.getOrNull(6)?.split(";")?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(10) ?: emptyList()
@@ -267,7 +289,7 @@ object BankStatementParser {
             if (cols.isEmpty()) return@mapNotNull null
 
             val dateMillis = if (dateIdx in cols.indices) {
-                parseFlexibleDate(cols[dateIdx]) ?: return@mapNotNull null
+                parseFlexibleDate(cols[dateIdx], datePatterns) ?: return@mapNotNull null
             } else {
                 System.currentTimeMillis()
             }
@@ -324,6 +346,28 @@ object BankStatementParser {
             else -> null
         }
         return ParsedStatementResult(StatementFormat.CSV, bankHint, rows)
+    }
+
+    /**
+     * Builds the OFX dedup key. The repository sanitizes request ids to
+     * [A-Za-z0-9_-]{64}, so raw FITIDs containing '/', ':', '.' etc. would be
+     * MANGLED into colliding keys ("AB/1" and "AB.1" both become "ofx_AB1"),
+     * silently dropping the second transaction as a duplicate.
+     *
+     * Strategy: FITIDs already in the sanitized charset keep the legacy key form
+     * (existing dedup keys stay valid); anything else is hashed with SHA-256
+     * (JDK-only, no new dependency) into a collision-free, charset-safe key.
+     */
+    private fun buildOfxIdempotencyKey(fitId: String): String {
+        val wsNormalized = fitId.replace(Regex("\\s+"), "_")
+        val safe = wsNormalized.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+        if (safe.isNotEmpty() && safe == wsNormalized && safe.length <= 60) {
+            return "ofx_$safe"
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(fitId.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return "ofxh_${hex.take(40)}"
     }
 
     private fun isDuplicateRow(
@@ -425,13 +469,16 @@ object BankStatementParser {
         }
         val d = s.toDoubleOrNull() ?: return null
         if (!d.isFinite()) return null
+        // Sane magnitude bound: |amount| >= 10^10 units would exceed the ±10^12
+        // cents ceiling enforced by the Firestore rules (and any real statement).
+        // Also blocks exponent-notation saturation (e.g. "1e18" → Long.MAX_VALUE).
+        if (abs(d) >= 1e10) return null
         return (d * 100.0).roundToLong()
     }
 
-    private fun parseFlexibleDate(raw: String): Long? {
+    private fun parseFlexibleDate(raw: String, patterns: List<String> = DEFAULT_DATE_PATTERNS): Long? {
         val clean = raw.trim().substringBefore("T").substringBefore(" ")
         if (clean.isEmpty()) return null
-        val patterns = listOf("yyyy-MM-dd", "dd/MM/yyyy", "dd-MM-yyyy", "yyyy/MM/dd", "MM/dd/yyyy")
         for (p in patterns) {
             try {
                 val fmt = SimpleDateFormat(p, Locale.US).apply { isLenient = false }
@@ -451,6 +498,33 @@ object BankStatementParser {
             }
         }
         return null
+    }
+
+    /**
+     * Evidence-based disambiguation of dd/MM vs MM/dd: scans every date-looking
+     * token in the file for components that can only be a day (> 12). With no
+     * evidence, day-first wins (matches the app's es-LatAm default and the
+     * previous behavior). Ambiguous dates (both <= 12) are then interpreted
+     * consistently with the rest of the file instead of being silently swapped.
+     */
+    private fun datePatternOrderFor(content: String): List<String> {
+        var dayFirstEvidence = false
+        var monthFirstEvidence = false
+        val tokenRegex = Regex("\\b(\\d{1,2})[/](\\d{1,2})[/](\\d{2,4})\\b")
+        for (line in content.lineSequence()) {
+            for (m in tokenRegex.findAll(line)) {
+                val first = m.groupValues[1].toIntOrNull() ?: continue
+                val second = m.groupValues[2].toIntOrNull() ?: continue
+                if (first > 12 && second <= 12) dayFirstEvidence = true
+                if (second > 12 && first <= 12) monthFirstEvidence = true
+            }
+        }
+        val slashOrder = when {
+            dayFirstEvidence && !monthFirstEvidence -> listOf("dd/MM/yyyy", "MM/dd/yyyy")
+            monthFirstEvidence && !dayFirstEvidence -> listOf("MM/dd/yyyy", "dd/MM/yyyy")
+            else -> listOf("dd/MM/yyyy", "MM/dd/yyyy")
+        }
+        return listOf("yyyy-MM-dd") + slashOrder + listOf("dd-MM-yyyy", "yyyy/MM/dd")
     }
 
     private fun detectDelimiter(headerLine: String): Char {

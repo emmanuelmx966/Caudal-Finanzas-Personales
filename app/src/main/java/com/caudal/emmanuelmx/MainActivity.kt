@@ -46,7 +46,9 @@ import com.caudal.emmanuelmx.ui.screens.LockScreen
 import com.caudal.emmanuelmx.ui.theme.CaudalTheme
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -82,10 +84,26 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannels(this)
         enableEdgeToEdge()
-        setContent {
-            val securitySettings by securityPrefs.settings.collectAsStateWithLifecycle(
-                initialValue = LocalSecuritySettings()
+        // Apply FLAG_SECURE before the first frame is composed so the very first
+        // screenshot/recents capture is already protected. The LaunchedEffect in
+        // the composition keeps it in sync with preference changes afterwards.
+        val initialFlagSecure = runCatching {
+            runBlocking { securityPrefs.settings.first().flagSecureEnabled }
+        }.getOrDefault(true)
+        if (initialFlagSecure) {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
             )
+        }
+        setContent {
+            // Null until the DataStore emits real values: prevents acting on
+            // default (unlocked) settings during cold start.
+            val loadedSecuritySettings by securityPrefs.settings.collectAsStateWithLifecycle(
+                initialValue = null
+            )
+            val securitySettings = loadedSecuritySettings ?: LocalSecuritySettings()
+            val settingsLoaded = loadedSecuritySettings != null
             var themeMode by remember { mutableStateOf(ThemeMode.SYSTEM) }
 
             LaunchedEffect(securitySettings.flagSecureEnabled) {
@@ -124,6 +142,7 @@ class MainActivity : FragmentActivity() {
                         securityPrefs = securityPrefs,
                         financeSessionState = financeSessionState,
                         securitySettings = securitySettings,
+                        settingsLoaded = settingsLoaded,
                         onThemeModeChanged = { themeMode = it },
                         onUpdateLanguageTag = { tag ->
                             val normalized = SecurityPreferences.normalizeLanguageTag(tag)
@@ -154,6 +173,7 @@ private fun AppContent(
     securityPrefs: SecurityPreferences,
     financeSessionState: FinanceSessionState,
     securitySettings: LocalSecuritySettings,
+    settingsLoaded: Boolean,
     onThemeModeChanged: (ThemeMode) -> Unit,
     onUpdateLanguageTag: (String) -> Unit
 ) {
@@ -167,8 +187,13 @@ private fun AppContent(
     var initializedLock by remember { mutableStateOf(false) }
     var lastBackgroundAt by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(lockEnabled, user?.uid) {
-        if (user != null && !initializedLock) {
+    // RACE FIX: only latch the initial lock state AFTER the security DataStore has
+    // emitted real values. Previously, Firebase could emit the signed-in user
+    // before DataStore emitted the real hasPin/biometric flags, latching
+    // isLocked=false and skipping the LockScreen entirely for users who had
+    // configured a lock.
+    LaunchedEffect(settingsLoaded, lockEnabled, user?.uid) {
+        if (user != null && settingsLoaded && !initializedLock) {
             isLocked = lockEnabled
             initializedLock = true
         } else if (user == null) {
@@ -209,6 +234,7 @@ private fun AppContent(
         LockScreen(
             biometricEnabled = securitySettings.biometricEnabled,
             hasPin = securitySettings.hasPin,
+            pinLockoutRemainingMillis = securitySettings.pinLockoutRemainingMillis(),
             onVerifyPin = { raw -> securityPrefs.verifyPin(raw, securitySettings.pinHash) },
             onUnlocked = {
                 isLocked = false
@@ -245,6 +271,7 @@ private fun AppContent(
                 onToggleBiometric = { scope.launch { securityPrefs.setBiometricEnabled(it) } },
                 onSavePin = { scope.launch { securityPrefs.setPin(it) } },
                 onRemovePin = { scope.launch { securityPrefs.setPin("") } },
+                onVerifyCurrentPin = { raw -> securityPrefs.verifyPin(raw, securitySettings.pinHash) },
                 onUpdateAutoLockMinutes = { scope.launch { securityPrefs.setAutoLockMinutes(it) } },
                 onToggleFlagSecure = { scope.launch { securityPrefs.setFlagSecureEnabled(it) } },
                 onUpdateFontScale = { scope.launch { securityPrefs.setFontScaleKey(it) } },

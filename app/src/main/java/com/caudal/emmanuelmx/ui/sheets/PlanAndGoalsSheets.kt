@@ -112,6 +112,7 @@ fun BudgetEditorSheet(
     var rollover by remember { mutableStateOf(existing?.rollover ?: false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     if (confirmDelete && onDelete != null) {
         DeleteConfirmDialog(
@@ -178,10 +179,14 @@ fun BudgetEditorSheet(
             errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     val cents = FormatUtils.parseAmountToCents(limitText)
                     if (cents == null || cents <= 0L) errorMsg = "Ingresa un límite válido mayor que cero."
-                    else onSave(categoryKey, cents, threshold.roundToLong(), rollover)
+                    else {
+                        submitLocked = true
+                        onSave(categoryKey, cents, threshold.roundToLong(), rollover)
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
@@ -227,6 +232,7 @@ fun RecurringEditorSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     if (showDatePicker) {
         DatePickerModal(initialMillis = nextDueMillis, onDateSelected = { nextDueMillis = it; showDatePicker = false }, onDismiss = { showDatePicker = false })
@@ -334,13 +340,17 @@ fun RecurringEditorSheet(
             errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     val cents = FormatUtils.parseAmountToCents(amountText)
                     when {
                         title.trim().isEmpty() -> errorMsg = "Ingresa un nombre."
                         cents == null || cents <= 0L -> errorMsg = "Ingresa un monto válido."
                         accountId.isBlank() -> errorMsg = "Selecciona una cuenta."
-                        else -> onSave(title.trim(), type, cents, categoryKey, accountId, frequency, nextDueMillis, active, if (type == TransactionType.EXPENSE) unused else false)
+                        else -> {
+                            submitLocked = true
+                            onSave(title.trim(), type, cents, categoryKey, accountId, frequency, nextDueMillis, active, if (type == TransactionType.EXPENSE) unused else false)
+                        }
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -383,6 +393,7 @@ fun GoalEditorSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     if (showDatePicker) {
         DatePickerModal(
@@ -485,13 +496,17 @@ fun GoalEditorSheet(
             errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     val target = FormatUtils.parseAmountToCents(targetText)
                     val current = FormatUtils.parseAmountToCents(currentText) ?: 0L
                     when {
                         name.trim().isEmpty() -> errorMsg = "Ingresa un nombre para la meta."
                         target == null || target <= 0L -> errorMsg = "Ingresa un objetivo válido mayor que cero."
-                        else -> onSave(name.trim(), target, current.coerceAtLeast(0L), targetDateMillis, colorHex, iconKey, linkedAccountId, priority)
+                        else -> {
+                            submitLocked = true
+                            onSave(name.trim(), target, current.coerceAtLeast(0L), targetDateMillis, colorHex, iconKey, linkedAccountId, priority)
+                        }
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -519,6 +534,7 @@ fun QuickAmountActionSheet(
     var amountText by remember { mutableStateOf("") }
     var selectedAccountId by remember { mutableStateOf(accounts.firstOrNull()?.id) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -555,10 +571,14 @@ fun QuickAmountActionSheet(
             }
             errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     val cents = FormatUtils.parseAmountToCents(amountText)
                     if (cents == null || cents <= 0L) errorMsg = "Ingresa un monto válido mayor que cero."
-                    else onConfirm(cents, selectedAccountId)
+                    else {
+                        submitLocked = true
+                        onConfirm(cents, selectedAccountId)
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
@@ -600,6 +620,7 @@ fun DebtEditorSheet(
     var counterparty by remember { mutableStateOf(existing?.counterparty.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     if (confirmDelete && onDelete != null) {
         DeleteConfirmDialog(
@@ -705,6 +726,7 @@ fun DebtEditorSheet(
             )
             errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     val total = FormatUtils.parseAmountToCents(totalText)
                     val remaining = if (remainingText.isBlank()) total else FormatUtils.parseAmountToCents(remainingText)
@@ -716,7 +738,10 @@ fun DebtEditorSheet(
                         total == null || total <= 0L -> errorMsg = "Ingresa un monto total válido."
                         remaining == null || remaining < 0L -> errorMsg = "Ingresa un saldo pendiente válido."
                         remaining > total -> errorMsg = "El pendiente no puede superar el total."
-                        else -> onSave(name.trim(), direction, total, remaining, interest, interestType, minPay, dueDay, counterparty.trim())
+                        else -> {
+                            submitLocked = true
+                            onSave(name.trim(), direction, total, remaining, interest, interestType, minPay, dueDay, counterparty.trim())
+                        }
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -767,7 +792,10 @@ fun ProfileSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var nameEdit by remember(profile.displayName) { mutableStateOf(profile.displayName) }
+    // Keyed by profile.id (stable): keying on displayName re-created the state and
+    // reset the field to the server value whenever ANY profile field was written
+    // mid-typing (e.g. a currency or theme change landing asynchronously).
+    var nameEdit by remember(profile.id) { mutableStateOf(profile.displayName) }
     var savingsPct by remember(profile.savingsGoalPct) { mutableFloatStateOf(profile.savingsGoalPct.toFloat()) }
     var confirmWipeStep1 by remember { mutableStateOf(false) }
     var confirmWipeStep2 by remember { mutableStateOf(false) }

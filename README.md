@@ -296,3 +296,31 @@ Esta lista es una revisión estática de los archivos inspeccionados, no un info
 Caudal se encuentra en desarrollo activo. Antes de proponer cambios que afecten importes, saldos, deuda o patrimonio, deben acompañarse de pruebas que verifiquen tanto el resultado correcto como los escenarios de concurrencia, reintentos, datos inválidos y aislamiento entre usuarios.
 
 Las contribuciones deben mantener la privacidad y la integridad de los datos financieros como requisitos centrales.
+
+## Changelog de seguridad — v2.1.0 (auditoría y endurecimiento)
+
+Endurecimiento aplicado tras la auditoría de seguridad integral (estática, sin ejecución):
+
+**Privacidad y datos locales**
+- `allowBackup=false` + reglas de backup/transferencia que excluyen los DataStore sensibles (cola offline, seguridad, cachés de widget/notificaciones y FX).
+- Cola offline de transacciones cifrada en reposo con AES-256-GCM anclado a Keystore (clave dedicada `caudal_offline_queue_master_key_v1`), con migración transparente de datos en texto plano.
+- Cierre de sesión: el widget, las notificaciones, la instantánea de recordatorios y la programación de WorkManager se purgan (antes el widget seguía mostrando las finanzas del usuario anterior en dispositivos compartidos).
+- `FLAG_SECURE` activado por defecto (bloqueo de capturas y vista previa en multitarea) y aplicado antes del primer frame.
+- Sanitización de PII en logcat: `FirestoreErrorHandler` ya no registra email/UID/proveedores.
+
+**Bloqueo y autenticación local**
+- Límite de intentos del PIN con bloqueo escalable persistente (5 intentos → 30 s, duplicando hasta 15 min; sobrevive al reinicio del proceso).
+- Biometría fuerte (Class 3) con degradación explícita a Class 2 solo si no hay sensor Class 3.
+- Cambiar o eliminar el PIN exige re-autenticarse con el PIN actual.
+- Corregida condición de carrera que permitía omitir la pantalla de bloqueo en el arranque en frío.
+
+**Integridad financiera**
+- Claves de idempotencia deterministas para pagos recurrentes, abonos a deudas y aportes a metas: elimina el doble gasto por doble toque o reintento de red.
+- Importación por lotes: deduplicación previa por clave y procesamiento por bloques de 150 en vez de truncar silenciosamente.
+- FITID de OFX con hash SHA-256 cuando el sanitizador del repositorio colisionaría claves.
+- Saturación de sumas (patrimonio neto) y conversión de divisas acotada; rangos de tasas FX validados (1e-4…1e4).
+- Fechas de estados de cuenta: rechazo explícito de fechas inválidas (calendario no leniente) y desambiguación dd/MM vs MM/dd por evidencia del archivo.
+- Proyección de flujo de caja coherente con "Saldo seguro" (los vencimientos de hoy y los movimientos fechados a futuro ahora afectan la proyección).
+
+**Robustez de UI/UX**
+- Confirmación para el borrado permanente de movimientos; candados anti doble envío en todos los editores; teclado decimal para saldos (con signo −) y filtros; validación de comisión en transferencias; límite de tamaño (10 MB) en importación de archivos; contraseña de respaldo reforzada (no solo dígitos, no repetitiva); limpia automática de exportaciones antiguas (>24 h).

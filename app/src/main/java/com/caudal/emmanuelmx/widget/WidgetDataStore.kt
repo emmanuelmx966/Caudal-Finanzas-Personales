@@ -48,6 +48,16 @@ object WidgetDataStore {
         return decode(raw)
     }
 
+    /**
+     * Removes any cached financial snapshot from the widget DataStore and refreshes
+     * the widgets so a previous session's data (balances, recent transaction notes)
+     * never lingers on the home screen after sign-out.
+     */
+    suspend fun clear(context: Context) {
+        context.widgetDataStore.edit { prefs -> prefs.remove(KEY_SNAPSHOT) }
+        runCatching { CaudalGlanceWidget().updateAll(context) }
+    }
+
     fun encode(snapshot: WidgetSnapshot): String {
         val arr = JSONArray()
         snapshot.recentTransactions.take(3).forEach { item ->

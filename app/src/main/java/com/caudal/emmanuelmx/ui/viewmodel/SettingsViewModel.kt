@@ -171,8 +171,12 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _isDriveBusy.value = true
             try {
-                val plainJson = ExportImportUtils.buildFullBackupJsonString(data)
-                val encrypted = EncryptedBackupCrypto.encrypt(plainJson, passphrase).getOrElse { err ->
+                // PBKDF2 with 310k iterations + full-data serialization must run
+                // off the main thread.
+                val encrypted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val plainJson = ExportImportUtils.buildFullBackupJsonString(data)
+                    EncryptedBackupCrypto.encrypt(plainJson, passphrase)
+                }.getOrElse { err ->
                     sessionState.emitEvent(FeedbackEvent.Message(err.localizedMessage ?: "Contraseña inválida."))
                     return@launch
                 }
@@ -252,7 +256,9 @@ class SettingsViewModel @Inject constructor(
         envelopeJson: String,
         passphrase: String
     ) {
-        val plain = EncryptedBackupCrypto.decrypt(envelopeJson, passphrase).getOrElse { err ->
+        val plain = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            EncryptedBackupCrypto.decrypt(envelopeJson, passphrase)
+        }.getOrElse { err ->
             sessionState.emitEvent(FeedbackEvent.Message(err.localizedMessage ?: "No se pudo descifrar el respaldo."))
             return
         }

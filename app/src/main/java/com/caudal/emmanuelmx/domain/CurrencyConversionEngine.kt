@@ -34,6 +34,18 @@ object CurrencyConversionEngine {
 
     private val symbolMap: Map<String, String> = SupportedCurrencies.associate { it.code to it.symbol }
 
+    /**
+     * Sane range for a USD-relative FX rate: anything outside [1e-4, 1e4] is
+     * treated as corrupt data (real-world rates span roughly 0.0005 – 150,000
+     * only for hyper-inflated currencies; 1e4 keeps a wide margin while still
+     * rejecting exponent-notation garbage like 1e300 from a tampered cache).
+     */
+    private const val MIN_FX_RATE = 1e-4
+    private const val MAX_FX_RATE = 1e4
+
+    /** Converted cent amounts beyond this magnitude are clamped, not saturated. */
+    private const val MAX_CONVERTIBLE_UNITS = 4.6e18 / 4.0
+
     fun symbolForCode(code: String?): String {
         val clean = code?.trim()?.uppercase().orEmpty()
         if (clean.isEmpty()) return "$"
@@ -56,7 +68,10 @@ object CurrencyConversionEngine {
 
         val rateFrom = if (from == "USD") 1.0 else usdRates[from]
         val rateTo = if (to == "USD") 1.0 else usdRates[to]
-        if (rateFrom == null || rateTo == null || !rateFrom.isFinite() || !rateTo.isFinite() || rateFrom <= 0.0 || rateTo <= 0.0) {
+        if (rateFrom == null || rateTo == null || !rateFrom.isFinite() || !rateTo.isFinite() ||
+            rateFrom <= 0.0 || rateTo <= 0.0 || rateFrom < MIN_FX_RATE || rateFrom > MAX_FX_RATE ||
+            rateTo < MIN_FX_RATE || rateTo > MAX_FX_RATE
+        ) {
             return null
         }
         return rateTo / rateFrom
@@ -69,7 +84,14 @@ object CurrencyConversionEngine {
         usdRates: Map<String, Double>
     ): Long? {
         val rate = computeRate(fromCurrency, toCurrency, usdRates) ?: return null
-        return (amountCents.toDouble() * rate).roundToLong()
+        val converted = (amountCents.toDouble() * rate)
+        if (!converted.isFinite()) return null
+        // Clamp instead of letting roundToLong() saturate at Long.MAX_VALUE:
+        // a corrupted/tampered rate cache must not poison net-worth sums with
+        // astronomical values that later wrap around on Long addition.
+        if (converted >= MAX_CONVERTIBLE_UNITS) return Long.MAX_VALUE / 4
+        if (converted <= -MAX_CONVERTIBLE_UNITS) return Long.MIN_VALUE / 4
+        return converted.roundToLong()
     }
 
     fun computeConsolidatedNetWorth(

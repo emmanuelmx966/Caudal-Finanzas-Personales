@@ -27,11 +27,20 @@ object FinanceCalculations {
     ): Triple<Long, Long, Long> {
         val activeIncluded = accounts.filter { !it.archived && !it.deleted && it.includedInNetWorth }
         val activeDebts = debts.filter { !it.deleted }
-        val assets = activeIncluded.filter { it.balanceCents > 0L }.sumOf { it.balanceCents } +
-            activeDebts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.sumOf { it.remainingAmountCents }
-        val liabilities = activeIncluded.filter { it.balanceCents < 0L }.sumOf { -it.balanceCents } +
-            activeDebts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.sumOf { it.remainingAmountCents }
-        return Triple(assets, liabilities, assets - liabilities)
+        // Saturating sums: plain Long addition wraps on overflow (corrupted data,
+        // tampered FX caches), which would silently report an absurd net worth.
+        val assets = activeIncluded.filter { it.balanceCents > 0L }.fold(0L, ::addSaturating) +
+            activeDebts.filter { it.debtDirection == DebtDirection.OWED_TO_ME }.fold(0L, ::addSaturating)
+        val liabilities = activeIncluded.filter { it.balanceCents < 0L }.fold(0L, ::addSaturating) +
+            activeDebts.filter { it.debtDirection == DebtDirection.OWED_BY_ME }.fold(0L, ::addSaturating)
+        return Triple(assets, liabilities, addSaturating(assets, -liabilities))
+    }
+
+    /** Long addition that saturates instead of wrapping around on overflow. */
+    private fun addSaturating(a: Long, b: Long): Long = try {
+        Math.addExact(a, b)
+    } catch (_: ArithmeticException) {
+        if (b > 0L) Long.MAX_VALUE else Long.MIN_VALUE
     }
 
     /**
@@ -216,6 +225,13 @@ object FinanceCalculations {
             set(Calendar.MILLISECOND, 999)
         }
 
+        val todayStart = Calendar.getInstance().apply {
+            timeInMillis = todayMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
         val todayEnd = Calendar.getInstance().apply {
             timeInMillis = todayMillis
             set(Calendar.HOUR_OF_DAY, 23)
@@ -249,11 +265,23 @@ object FinanceCalculations {
             val dayExpense = real.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents } +
                 scheduled.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents }
 
-            if (dayStart > todayEnd) {
-                val futureScheduledDelta = scheduled.sumOf {
+            if (dayStart >= todayStart) {
+                // Scheduled bills due today are NOT yet in currentLiquidity (unpaid),
+                // so they must lower today's projection — this keeps the calendar
+                // consistent with calculateSafeToSpend, which also counts bills
+                // due <= end of today. Previously the calendar skipped today.
+                val scheduledDelta = scheduled.sumOf {
                     if (it.transactionType == TransactionType.INCOME) it.amountCents else -it.amountCents
                 }
-                runningBalance += futureScheduledDelta
+                runningBalance += scheduledDelta
+                if (dayStart > todayEnd) {
+                    // Post-dated real transactions are not yet reflected in the
+                    // account balances either; include their future delta.
+                    val realDelta =
+                        real.filter { it.transactionType == TransactionType.INCOME }.sumOf { it.amountCents } -
+                            real.filter { it.transactionType == TransactionType.EXPENSE }.sumOf { it.amountCents }
+                    runningBalance += realDelta
+                }
             }
             val netDelta = dayIncome - dayExpense
             map[day] = DayCashFlowProjection(

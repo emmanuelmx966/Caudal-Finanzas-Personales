@@ -33,6 +33,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,10 +59,14 @@ import com.caudal.emmanuelmx.ui.components.caudalPressScale
 import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
 import com.caudal.emmanuelmx.ui.components.rememberReducedMotionEnabled
 
+/** Strong (Class 3) biometrics when available; Class 2 only as explicit fallback. */
+private enum class BiometricCapability { STRONG, WEAK_FALLBACK, NONE }
+
 @Composable
 fun LockScreen(
     biometricEnabled: Boolean,
     hasPin: Boolean,
+    pinLockoutRemainingMillis: Long = 0L,
     onVerifyPin: (String) -> Boolean,
     onUnlocked: () -> Unit,
     onSignOutFallback: () -> Unit
@@ -73,12 +78,37 @@ fun LockScreen(
     var enteredPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val canUseBiometric = remember(context, biometricEnabled) {
-        if (!biometricEnabled) return@remember false
+    /**
+     * Biometric capability: Class 3 (BIOMETRIC_STRONG) is required for financial
+     * apps per Android guidance; Class 2 is only used as an explicit fallback when
+     * the device has no Class 3 sensor enrolled.
+     */
+    val biometricCapability = remember(context, biometricEnabled) {
+        if (!biometricEnabled) return@remember BiometricCapability.NONE
         val mgr = BiometricManager.from(context)
-        mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+        when {
+            mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+                BiometricManager.BIOMETRIC_SUCCESS -> BiometricCapability.STRONG
+            mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                BiometricManager.BIOMETRIC_SUCCESS -> BiometricCapability.WEAK_FALLBACK
+            else -> BiometricCapability.NONE
+        }
     }
+    val canUseBiometric = biometricCapability != BiometricCapability.NONE
+
+    // Escalating PIN lockout countdown (fed from the persisted failed-attempt
+    // counter in SecurityPreferences; survives process death).
+    var lockoutRemaining by remember { mutableLongStateOf(pinLockoutRemainingMillis) }
+    LaunchedEffect(pinLockoutRemainingMillis) {
+        lockoutRemaining = pinLockoutRemainingMillis
+    }
+    if (lockoutRemaining > 0L) {
+        LaunchedEffect(lockoutRemaining) {
+            kotlinx.coroutines.delay(1_000L)
+            lockoutRemaining = (lockoutRemaining - 1_000L).coerceAtLeast(0L)
+        }
+    }
+    val keypadEnabled = lockoutRemaining <= 0L
 
     fun launchBiometric() {
         val activity = context as? FragmentActivity ?: return
@@ -105,6 +135,13 @@ fun LockScreen(
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Desbloquear Caudal")
             .setSubtitle("Confirma tu identidad para ver tus finanzas")
+            .setAllowedAuthenticators(
+                if (biometricCapability == BiometricCapability.STRONG) {
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG
+                } else {
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+                }
+            )
             .setNegativeButtonText(if (hasPin) "Usar PIN" else "Cancelar")
             .build()
         prompt.authenticate(info)
@@ -192,13 +229,24 @@ fun LockScreen(
                         }
                     }
 
-                    if (errorMsg != null) {
+                    errorMsg?.let { msg ->
                         Text(
-                            text = errorMsg!!,
+                            text = msg,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("lock_pin_error")
+                        )
+                    }
+
+                    if (lockoutRemaining > 0L) {
+                        val secondsLeft = ((lockoutRemaining + 999L) / 1000L).toInt()
+                        Text(
+                            text = stringResource(R.string.lock_pin_locked_out, secondsLeft),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("lock_pin_lockout")
                         )
                     }
 
@@ -271,6 +319,7 @@ fun LockScreen(
                                                     )
                                                     .clip(CircleShape)
                                                     .clickable(
+                                                        enabled = keypadEnabled,
                                                         interactionSource = interactionSource,
                                                         indication = ripple()
                                                     ) {
@@ -310,9 +359,9 @@ fun LockScreen(
                         }
                     }
                 } else {
-                    if (errorMsg != null) {
+                    errorMsg?.let { msg ->
                         Text(
-                            text = errorMsg!!,
+                            text = msg,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center

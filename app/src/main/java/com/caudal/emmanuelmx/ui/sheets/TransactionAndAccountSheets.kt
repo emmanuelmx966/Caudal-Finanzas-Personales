@@ -577,6 +577,10 @@ fun TransactionEditorSheet(
                         accountId.isBlank() -> errorMsg = "Selecciona una cuenta."
                         type == TransactionType.TRANSFER && (toAccountId.isBlank() || toAccountId == accountId) ->
                             errorMsg = "Selecciona una cuenta destino diferente."
+                        // Reject unparseable fees instead of silently dropping them
+                        // (a transfer used to be saved WITHOUT the typed fee).
+                        type == TransactionType.TRANSFER && feeText.isNotBlank() && FormatUtils.parseAmountToCents(feeText) == null ->
+                            errorMsg = "Ingresa una comisión válida (número con hasta 2 decimales) o déjala vacía."
                         else -> {
                             submitLocked = true
                             showSavedBadge = true
@@ -665,6 +669,9 @@ fun AccountEditorSheet(
     var statementDayText by remember { mutableStateOf(existing?.statementDay?.toString().orEmpty()) }
     var paymentDueDayText by remember { mutableStateOf(existing?.paymentDueDay?.toString().orEmpty()) }
     var investmentKind by remember { mutableStateOf(existing?.investmentKind ?: CategoryCatalog.investmentKinds.first()) }
+    // Double-submit guard: a rapid double-tap before recomposition disables the
+    // button used to create duplicate accounts.
+    var submitLocked by remember { mutableStateOf(false) }
     var linkedGoalId by remember { mutableStateOf(existing?.linkedGoalId) }
     var colorHex by remember { mutableStateOf(existing?.colorHex ?: type.defaultColorHex) }
     var includedInNetWorth by remember { mutableStateOf(existing?.includedInNetWorth ?: true) }
@@ -792,7 +799,9 @@ fun AccountEditorSheet(
                         else "Saldo actual ($accountSymbol $accountCurrencyCode)"
                     )
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                // Decimal keyboard: credit-card balances must be enterable with a
+                // minus sign and cents ("−100.50" was impossible on a Number pad).
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("account_balance_input")
@@ -902,6 +911,7 @@ fun AccountEditorSheet(
             }
 
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     val balanceCents = FormatUtils.parseAmountToCents(balanceText)
                     val limitCents = if (type == AccountType.CREDIT_CARD && creditLimitText.isNotBlank()) {
@@ -911,22 +921,25 @@ fun AccountEditorSheet(
                     val paymentDueDay = paymentDueDayText.toLongOrNull()?.coerceIn(1L, 31L)
                     when {
                         name.trim().isEmpty() -> errorMsg = "Ingresa un nombre para la cuenta."
-                        balanceCents == null -> errorMsg = "Ingresa un saldo numérico válido."
-                        else -> onSave(
-                            name.trim(),
-                            type,
-                            balanceCents,
-                            limitCents,
-                            colorHex,
-                            type.defaultIconKey,
-                            includedInNetWorth,
-                            if (type == AccountType.CHECKING) referenceNumber.trim().takeIf { it.isNotEmpty() } else null,
-                            if (type == AccountType.CREDIT_CARD) statementDay else null,
-                            if (type == AccountType.CREDIT_CARD) paymentDueDay else null,
-                            if (type == AccountType.INVESTMENT) investmentKind else null,
-                            if (type == AccountType.SAVINGS) linkedGoalId else null,
-                            accountCurrencyCode
-                        )
+                        balanceCents == null -> errorMsg = "Ingresa un saldo numérico válido (hasta 2 decimales; usa el signo − para deudas de tarjeta)."
+                        else -> {
+                            submitLocked = true
+                            onSave(
+                                name.trim(),
+                                type,
+                                balanceCents,
+                                limitCents,
+                                colorHex,
+                                type.defaultIconKey,
+                                includedInNetWorth,
+                                if (type == AccountType.CHECKING) referenceNumber.trim().takeIf { it.isNotEmpty() } else null,
+                                if (type == AccountType.CREDIT_CARD) statementDay else null,
+                                if (type == AccountType.CREDIT_CARD) paymentDueDay else null,
+                                if (type == AccountType.INVESTMENT) investmentKind else null,
+                                if (type == AccountType.SAVINGS) linkedGoalId else null,
+                                accountCurrencyCode
+                            )
+                        }
                     }
                 },
                 shape = RoundedCornerShape(14.dp),

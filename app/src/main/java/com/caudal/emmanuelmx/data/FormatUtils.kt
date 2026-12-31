@@ -11,6 +11,7 @@ import kotlin.math.roundToLong
 
 object FormatUtils {
     private val spanishLocale = Locale.forLanguageTag("es-ES")
+    private val SAFE_AMOUNT_REGEX = Regex("^-?\\d{1,10}(\\.\\d{1,2})?$")
 
     fun formatMoney(
         cents: Long,
@@ -46,16 +47,24 @@ object FormatUtils {
         }
     }
 
+    /**
+     * Strict money parser: accepts optional leading minus, up to 10 integer digits
+     * and up to 2 decimals. Rejects scientific notation ("1e9"), thousands
+     * separators with two dots, and any magnitude the Firestore rules (±10^12
+     * cents) would silently refuse. Returns null on anything else.
+     */
     fun parseAmountToCents(input: String): Long? {
         val cleaned = input.trim()
             .replace(" ", "")
             .replace("$", "")
             .replace("€", "")
             .replace(",", ".")
-        if (cleaned.isEmpty()) return null
+        if (!SAFE_AMOUNT_REGEX.matches(cleaned)) return null
         val value = cleaned.toDoubleOrNull() ?: return null
         if (!value.isFinite()) return null
-        return (value * 100.0).roundToLong()
+        val cents = (value * 100.0).roundToLong()
+        if (cents !in -1_000_000_000_000L..1_000_000_000_000L) return null
+        return cents
     }
 
     fun centsToInputString(cents: Long): String {

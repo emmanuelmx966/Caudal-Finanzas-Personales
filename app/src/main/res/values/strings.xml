@@ -133,6 +133,8 @@
     <string name="lock_subtitle_pin">Usa tu biometría o ingresa tu PIN de 4 dígitos</string>
     <string name="lock_subtitle_bio">Confirma tu identidad para continuar</string>
     <string name="lock_pin_error">PIN incorrecto. Intenta de nuevo.</string>
+    <string name="lock_pin_locked_out">Demasiados intentos fallidos. Reintenta en %1$d s.</string>
+    <string name="notif_public_version">Tienes recordatorios financieros pendientes.</string>
     <string name="lock_unlock_bio">Desbloquear con biometría</string>
     <string name="lock_signout">Cambiar o cerrar sesión</string>
     <string name="onboarding_skip">Omitir</string>

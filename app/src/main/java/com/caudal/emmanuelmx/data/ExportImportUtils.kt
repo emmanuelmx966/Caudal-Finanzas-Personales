@@ -33,9 +33,20 @@ object ExportImportUtils {
 
     private val isoDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
+    /** Exported artifacts are transient share files; purge them after 24 h. */
+    private const val EXPORT_TTL_MILLIS: Long = 24L * 60L * 60L * 1000L
+
     private fun exportsDir(context: Context): File {
         val dir = File(context.cacheDir, "exports")
         if (!dir.exists()) dir.mkdirs()
+        // Opportunistic hygiene: never let old plaintext financial exports
+        // (CSV/PDF/JSON) accumulate in the cache; they live here only to be shared.
+        runCatching {
+            val cutoff = System.currentTimeMillis() - EXPORT_TTL_MILLIS
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.lastModified() < cutoff) f.delete()
+            }
+        }
         return dir
     }
 
@@ -440,8 +451,23 @@ object ExportImportUtils {
 
     private fun csvEscape(value: String): String {
         val escaped = value.replace("\"", "\"\"")
-        return if (escaped.contains(",") || escaped.contains("\"") || escaped.contains("\n")) {
+        val quoted = if (escaped.contains(",") || escaped.contains("\"") || escaped.contains("\n") || escaped.contains("\r")) {
             "\"$escaped\""
         } else escaped
+        // OWASP CSV-injection mitigation: neutralize cells that a spreadsheet app
+        // (Excel, Sheets, LibreOffice) could interpret as a formula (=, +, -, @, tab)
+        // when the exported file is opened. Numeric amount cells are never routed
+        // through this sanitizer; only free-text columns reach it.
+        val first = quoted.firstOrNull() ?: return quoted
+        return if (first == '=' || first == '+' || first == '@' || first == '\t') {
+            "'$quoted"
+        } else if (first == '-') {
+            // A leading '-' only starts a formula in some locales/engines when
+            // followed by operators or digits; prefixing an apostrophe keeps the
+            // text safe and is rendered invisibly by major spreadsheet apps.
+            "'$quoted"
+        } else {
+            quoted
+        }
     }
 }

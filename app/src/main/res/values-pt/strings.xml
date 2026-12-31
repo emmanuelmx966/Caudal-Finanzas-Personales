@@ -133,6 +133,8 @@
     <string name="lock_subtitle_pin">Use sua biometria ou digite seu PIN de 4 dígitos</string>
     <string name="lock_subtitle_bio">Confirme sua identidade para continuar</string>
     <string name="lock_pin_error">PIN incorreto. Tente novamente.</string>
+    <string name="lock_pin_locked_out">Muitas tentativas falhadas. Tente novamente em %1$d s.</string>
+    <string name="notif_public_version">Você tem lembretes financeiros pendentes.</string>
     <string name="lock_unlock_bio">Desbloquear com biometria</string>
     <string name="lock_signout">Trocar ou sair da conta</string>
     <string name="onboarding_skip">Pular</string>

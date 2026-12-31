@@ -15,7 +15,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -81,7 +80,7 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun payRecurring(bill: RecurringBill, clientRequestId: String = UUID.randomUUID().toString()) {
+    fun payRecurring(bill: RecurringBill, clientRequestId: String = "") {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
             sessionState.runMutation("Pago registrado: ${bill.title}", haptic = true) {

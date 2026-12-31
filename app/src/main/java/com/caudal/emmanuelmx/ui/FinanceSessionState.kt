@@ -359,6 +359,15 @@ class FinanceSessionState @Inject constructor(
         activeUserId = ""
         refreshPendingCount()
         _uiState.value = UiState.Loading
+        // Cross-session hygiene: the next signed-in user (or a locked device) must
+        // never see the previous user's month selection, widget balances, recent
+        // transaction notes, or cached reminder data.
+        _selectedMonthKey.value = FormatUtils.currentMonthKey()
+        scope.launch(Dispatchers.IO) {
+            runCatching { WidgetDataStore.clear(context) }
+            runCatching { notificationStore.clearSnapshot() }
+            runCatching { NotificationHelper.cancelReminders(context) }
+        }
     }
 
     fun shiftMonth(delta: Int) {

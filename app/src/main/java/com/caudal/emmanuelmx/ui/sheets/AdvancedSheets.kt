@@ -172,7 +172,7 @@ fun EnvelopeTransferSheet(
                 )
 
                 if (errorMsg != null) {
-                    Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    errorMsg?.let { msg -> Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
 
                 Button(
@@ -319,8 +319,8 @@ fun CustomCategoryEditorSheet(
 
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it; errorMsg = null },
-                label = { Text("Nombre de la categoría") },
+                onValueChange = { if (it.length <= 40) { name = it; errorMsg = null } },
+                label = { Text("Nombre de la categoría (máx. 40 caracteres)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("custom_cat_name_input")
             )
@@ -375,7 +375,7 @@ fun CustomCategoryEditorSheet(
             }
 
             if (errorMsg != null) {
-                Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                errorMsg?.let { msg -> Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -387,9 +387,21 @@ fun CustomCategoryEditorSheet(
                 Button(
                     onClick = {
                         val trimmed = name.trim()
-                        if (trimmed.isEmpty()) {
-                            errorMsg = "Ingresa un nombre."
-                            return@Button
+                        when {
+                            trimmed.isEmpty() -> {
+                                errorMsg = "Ingresa un nombre."
+                                return@Button
+                            }
+                            // Duplicate names render as indistinguishable chips in the
+                            // transaction editor; reject them upfront.
+                            customCategories.any { cat ->
+                                cat.id != editingId &&
+                                    cat.name.trim().equals(trimmed, ignoreCase = true)
+                            } -> {
+                                errorMsg = "Ya existe una categoría con ese nombre."
+                                return@Button
+                            }
+                            else -> Unit
                         }
                         val subs = subcategoriesText.split(",")
                             .map { it.trim() }
@@ -422,6 +434,7 @@ fun CsvImportSheet(
     var selectedAccount by remember { mutableStateOf(accounts.firstOrNull()) }
     var expandAcc by remember { mutableStateOf(false) }
     var skipDuplicates by remember { mutableStateOf(true) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     val duplicatesCount = rows.count { it.isDuplicate }
     val toImport = remember(rows, skipDuplicates) {
@@ -547,8 +560,9 @@ fun CsvImportSheet(
                 }
 
                 Button(
-                    enabled = selectedAccount != null && toImport.isNotEmpty(),
+                    enabled = !submitLocked && selectedAccount != null && toImport.isNotEmpty(),
                     onClick = {
+                        submitLocked = true
                         selectedAccount?.let { onConfirmImport(it.id, toImport) }
                         onDismiss()
                     },
@@ -564,13 +578,16 @@ fun CsvImportSheet(
 @Composable
 fun PinSetupDialog(
     hasExistingPin: Boolean,
+    verifyCurrentPin: ((String) -> Boolean)? = null,
     onDismiss: () -> Unit,
     onSavePin: (String) -> Unit,
     onRemovePin: () -> Unit
 ) {
     var pin1 by remember { mutableStateOf("") }
     var pin2 by remember { mutableStateOf("") }
+    var currentPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submitLocked by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -582,6 +599,20 @@ fun PinSetupDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                // Re-authentication: changing or removing the app-lock PIN must
+                // require the CURRENT PIN, otherwise anyone holding a briefly
+                // unlocked device could silently replace the lock with their own.
+                if (hasExistingPin && verifyCurrentPin != null) {
+                    OutlinedTextField(
+                        value = currentPin,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) { currentPin = it; errorMsg = null } },
+                        label = { Text("PIN actual (autoriza el cambio)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("pin_input_current")
+                    )
+                }
                 OutlinedTextField(
                     value = pin1,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) { pin1 = it; errorMsg = null } },
@@ -600,11 +631,22 @@ fun PinSetupDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("pin_input_2")
                 )
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                errorMsg?.let { msg ->
+                    Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 if (hasExistingPin) {
-                    TextButton(onClick = { onRemovePin(); onDismiss() }) {
+                    TextButton(
+                        onClick = {
+                            if (verifyCurrentPin != null && !verifyCurrentPin(currentPin)) {
+                                errorMsg = "Ingresa tu PIN actual para poder eliminarlo."
+                            } else {
+                                submitLocked = true
+                                onRemovePin()
+                                onDismiss()
+                            }
+                        },
+                        enabled = !submitLocked
+                    ) {
                         Text("Eliminar PIN", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -612,11 +654,15 @@ fun PinSetupDialog(
         },
         confirmButton = {
             Button(
+                enabled = !submitLocked,
                 onClick = {
                     when {
                         pin1.length != 4 -> errorMsg = "El PIN debe tener exactamente 4 dígitos."
                         pin1 != pin2 -> errorMsg = "Los PIN no coinciden."
+                        hasExistingPin && verifyCurrentPin != null && !verifyCurrentPin(currentPin) ->
+                            errorMsg = "El PIN actual no es correcto."
                         else -> {
+                            submitLocked = true
                             onSavePin(pin1)
                             onDismiss()
                         }
@@ -678,7 +724,7 @@ fun EncryptedBackupDialog(
                     )
                 }
                 if (errorMsg != null) {
-                    Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    errorMsg?.let { msg -> Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         },

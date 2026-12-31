@@ -5,7 +5,6 @@ import com.caudal.emmanuelmx.data.RecurrenceFrequency
 import com.caudal.emmanuelmx.data.RecurringBill
 import com.caudal.emmanuelmx.data.TransactionType
 import com.caudal.emmanuelmx.domain.FinanceCalculations
-import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -38,16 +37,23 @@ class SyncRecurringBillsUseCase @Inject constructor(
     suspend fun payBill(
         userId: String,
         bill: RecurringBill,
-        clientRequestId: String = UUID.randomUUID().toString()
+        clientRequestId: String = ""
     ): Result<Unit> {
         if (userId.isBlank()) return Result.failure(IllegalArgumentException("Sesión de usuario inválida."))
         if (!bill.active || bill.deleted) {
             return Result.failure(IllegalStateException("Este pago recurrente no está activo."))
         }
+        // DETERMINISTIC IDEMPOTENCY: paying the same recurring period twice (double
+        // tap, network retry, or a restored duplicate action) is rejected by the
+        // repository because the document id "rec_<billId>_<dueMillis>" already
+        // exists. A random key per invocation would defeat the dedup guard and
+        // allow double-spend. The key is derived from the SAME charset that
+        // FinanceRepository.sanitizeRequestId keeps ([A-Za-z0-9_-], ≤64).
+        val reqId = clientRequestId.ifBlank { "rec_${bill.id}_${bill.nextDueMillis}" }
         return planningRepository.payRecurring(
             userId = userId,
             bill = bill,
-            clientRequestId = clientRequestId.ifBlank { UUID.randomUUID().toString() }
+            clientRequestId = reqId
         )
     }
 

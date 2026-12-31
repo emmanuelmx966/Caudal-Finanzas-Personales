@@ -88,6 +88,15 @@ class ExecuteTransactionUseCase @Inject constructor(
         if (userId.isBlank()) return Result.failure(IllegalArgumentException("Sesión de usuario inválida."))
         if (accountId.isBlank()) return Result.failure(IllegalArgumentException("Selecciona una cuenta destino."))
         if (rows.isEmpty()) return Result.failure(IllegalArgumentException("No hay movimientos para importar."))
-        return transactionRepository.importTransactionsBatch(userId, accountId, rows)
+        // Deduplicate BEFORE delegating: two rows in the same file sharing an
+        // idempotency key (repeated FITID, export round-trip) would otherwise both
+        // apply their balance delta while the batch writes only one document,
+        // silently corrupting the account balance.
+        val deduped = rows.distinctBy { row ->
+            row.idempotencyKey.ifBlank {
+                "sig_${row.dateMillis}_${row.type.name}_${row.amountCents}_${row.note}"
+            }
+        }
+        return transactionRepository.importTransactionsBatch(userId, accountId, deduped)
     }
 }

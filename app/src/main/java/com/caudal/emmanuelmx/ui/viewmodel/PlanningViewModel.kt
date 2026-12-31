@@ -18,7 +18,6 @@ import com.caudal.emmanuelmx.ui.FeedbackEvent
 import com.caudal.emmanuelmx.ui.FinanceSessionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
-import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -97,11 +96,16 @@ class PlanningViewModel @Inject constructor(
         goal: SavingsGoal,
         amountCents: Long,
         sourceAccountId: String?,
-        clientRequestId: String = UUID.randomUUID().toString()
+        clientRequestId: String = ""
     ) {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
-            planningRepository.contributeToGoal(userId, goal, amountCents, sourceAccountId, clientRequestId)
+            // Deterministic idempotency key: goal + amount + progress at the time
+            // of the action (see ProcessDebtPaymentUseCase for the rationale).
+            val reqId = clientRequestId.ifBlank {
+                "goal_${goal.id}_${amountCents}_${goal.currentAmountCents}"
+            }
+            planningRepository.contributeToGoal(userId, goal, amountCents, sourceAccountId, reqId)
                 .onSuccess {
                     val willComplete = goal.currentAmountCents < goal.targetAmountCents &&
                         (goal.currentAmountCents + amountCents) >= goal.targetAmountCents
@@ -152,7 +156,7 @@ class PlanningViewModel @Inject constructor(
         debt: Debt,
         amountCents: Long,
         accountId: String?,
-        clientRequestId: String = UUID.randomUUID().toString()
+        clientRequestId: String = ""
     ) {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
@@ -212,7 +216,7 @@ class PlanningViewModel @Inject constructor(
         }
     }
 
-    fun payRecurring(bill: RecurringBill, clientRequestId: String = UUID.randomUUID().toString()) {
+    fun payRecurring(bill: RecurringBill, clientRequestId: String = "") {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
             sessionState.runMutation("Pago registrado: ${bill.title}", haptic = true) {

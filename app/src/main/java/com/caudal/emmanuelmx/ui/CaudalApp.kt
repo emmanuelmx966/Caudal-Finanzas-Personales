@@ -2,9 +2,12 @@ package com.caudal.emmanuelmx.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -131,6 +134,7 @@ import com.caudal.emmanuelmx.ui.viewmodel.DashboardViewModel
 import com.caudal.emmanuelmx.ui.viewmodel.PlanningViewModel
 import com.caudal.emmanuelmx.ui.viewmodel.SettingsViewModel
 import com.caudal.emmanuelmx.ui.viewmodel.TransactionsViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -191,6 +195,7 @@ fun CaudalApp(
     onToggleBiometric: (Boolean) -> Unit,
     onSavePin: (String) -> Unit,
     onRemovePin: () -> Unit,
+    onVerifyCurrentPin: (String) -> Boolean = { false },
     onUpdateAutoLockMinutes: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
     onUpdateFontScale: (String) -> Unit,
@@ -363,17 +368,18 @@ fun CaudalApp(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri != null) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                    }.onSuccess { content ->
-                        val parsed = ExportImportUtils.parseStatementForImport(content, data.activeTransactions)
-                        if (parsed.rows.isEmpty()) {
-                            scope.launch { snackbarHostState.showSnackbar("No se encontraron movimientos válidos en el archivo.") }
-                        } else {
-                            activeSheet = ActiveSheet.CsvImport(parsed)
+                    // Reading + parsing the statement runs off the main thread.
+                    scope.launch(Dispatchers.IO) {
+                        readImportFileSafely(context, uri).onSuccess { content ->
+                            val parsed = ExportImportUtils.parseStatementForImport(content, data.activeTransactions)
+                            if (parsed.rows.isEmpty()) {
+                                snackbarHostState.showSnackbar("No se encontraron movimientos válidos en el archivo.")
+                            } else {
+                                activeSheet = ActiveSheet.CsvImport(parsed)
+                            }
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(importReadErrorMessage(err))
                         }
-                    }.onFailure {
-                        scope.launch { snackbarHostState.showSnackbar("No se pudo leer el archivo seleccionado.") }
                     }
                 }
             }
@@ -382,16 +388,16 @@ fun CaudalApp(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri != null) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                    }.onSuccess { content ->
-                        if (content.isBlank()) {
-                            scope.launch { snackbarHostState.showSnackbar("El archivo de respaldo está vacío.") }
-                        } else {
-                            activeSheet = ActiveSheet.ImportEncryptedLocal(content)
+                    scope.launch(Dispatchers.IO) {
+                        readImportFileSafely(context, uri).onSuccess { content ->
+                            if (content.isBlank()) {
+                                snackbarHostState.showSnackbar("El archivo de respaldo está vacío.")
+                            } else {
+                                activeSheet = ActiveSheet.ImportEncryptedLocal(content)
+                            }
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(importReadErrorMessage(err))
                         }
-                    }.onFailure {
-                        scope.launch { snackbarHostState.showSnackbar("No se pudo abrir el respaldo cifrado.") }
                     }
                 }
             }
@@ -690,13 +696,17 @@ fun CaudalApp(
                                             languageTag = activeLanguageTag,
                                             onAddTransaction = { activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE) },
                                             onExportCsv = {
-                                                ExportImportUtils.exportTransactionsCsv(context, data).onFailure {
-                                                    scope.launch { snackbarHostState.showSnackbar("No se pudo exportar CSV.") }
+                                                scope.launch(Dispatchers.IO) {
+                                                    ExportImportUtils.exportTransactionsCsv(context, data).onFailure {
+                                                        snackbarHostState.showSnackbar("No se pudo exportar CSV.")
+                                                    }
                                                 }
                                             },
                                             onExportPdf = {
-                                                ExportImportUtils.exportExecutivePdf(context, data).onFailure {
-                                                    scope.launch { snackbarHostState.showSnackbar("No se pudo generar el PDF.") }
+                                                scope.launch(Dispatchers.IO) {
+                                                    ExportImportUtils.exportExecutivePdf(context, data).onFailure {
+                                                        snackbarHostState.showSnackbar("No se pudo generar el PDF.")
+                                                    }
                                                 }
                                             },
                                             onOpenProfile = { activeSheet = ActiveSheet.Profile }
@@ -932,6 +942,7 @@ fun CaudalApp(
                 ActiveSheet.PinSetup -> {
                     PinSetupDialog(
                         hasExistingPin = securitySettings.hasPin,
+                        verifyCurrentPin = if (securitySettings.hasPin) onVerifyCurrentPin else null,
                         onDismiss = { activeSheet = null },
                         onSavePin = { onSavePin(it) },
                         onRemovePin = { onRemovePin() }
@@ -959,18 +970,25 @@ fun CaudalApp(
                         onToggleFlagSecure = onToggleFlagSecure,
                         onOpenCustomCategories = { activeSheet = ActiveSheet.CustomCategories },
                         onExportCsv = {
-                            ExportImportUtils.exportTransactionsCsv(context, data).onFailure {
-                                scope.launch { snackbarHostState.showSnackbar("No se pudo exportar CSV.") }
+                            // File I/O + serialization off the main thread (ANR risk).
+                            scope.launch(Dispatchers.IO) {
+                                ExportImportUtils.exportTransactionsCsv(context, data).onFailure {
+                                    snackbarHostState.showSnackbar("No se pudo exportar CSV.")
+                                }
                             }
                         },
                         onExportPdf = {
-                            ExportImportUtils.exportExecutivePdf(context, data).onFailure {
-                                scope.launch { snackbarHostState.showSnackbar("No se pudo generar el PDF.") }
+                            scope.launch(Dispatchers.IO) {
+                                ExportImportUtils.exportExecutivePdf(context, data).onFailure {
+                                    snackbarHostState.showSnackbar("No se pudo generar el PDF.")
+                                }
                             }
                         },
                         onExportJsonBackup = {
-                            ExportImportUtils.exportFullBackupJson(context, data).onFailure {
-                                scope.launch { snackbarHostState.showSnackbar("No se pudo exportar el respaldo JSON.") }
+                            scope.launch(Dispatchers.IO) {
+                                ExportImportUtils.exportFullBackupJson(context, data).onFailure {
+                                    snackbarHostState.showSnackbar("No se pudo exportar el respaldo JSON.")
+                                }
                             }
                         },
                         onImportCsv = {
@@ -1047,8 +1065,12 @@ fun CaudalApp(
                         requireConfirmation = true,
                         onDismiss = { activeSheet = null },
                         onConfirm = { passphrase ->
-                            ExportImportUtils.exportEncryptedBackupFile(context, data, passphrase).onFailure {
-                                scope.launch { snackbarHostState.showSnackbar("No se pudo generar el respaldo cifrado.") }
+                            // PBKDF2 (310k iterations) + full JSON serialization:
+                            // must run off the main thread to avoid ANRs.
+                            scope.launch(Dispatchers.IO) {
+                                ExportImportUtils.exportEncryptedBackupFile(context, data, passphrase).onFailure {
+                                    snackbarHostState.showSnackbar("No se pudo generar el respaldo cifrado.")
+                                }
                             }
                         }
                     )
@@ -1072,3 +1094,46 @@ fun CaudalApp(
         }
     }
 }
+
+/** Hard limit for user-selected import files (statements and encrypted backups). */
+private const val MAX_IMPORT_FILE_BYTES: Long = 10L * 1024L * 1024L
+
+private class ImportFileTooLargeException : Exception("file exceeds ${MAX_IMPORT_FILE_BYTES} bytes")
+
+/**
+ * Reads a picked document fully into memory while enforcing a hard size cap so a
+ * huge (or hostile) file cannot trigger an OutOfMemoryError. Exposed size from
+ * the content resolver is checked first, then the stream itself is capped.
+ */
+private fun readImportFileSafely(context: Context, uri: Uri): Result<String> = runCatching {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx) && cursor.getLong(idx) > MAX_IMPORT_FILE_BYTES) {
+                    throw ImportFileTooLargeException()
+                }
+            }
+        }
+    }
+    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+        val sb = StringBuilder()
+        val buffer = CharArray(8192)
+        var total = 0L
+        while (true) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_IMPORT_FILE_BYTES) throw ImportFileTooLargeException()
+            sb.append(buffer, 0, read)
+        }
+        sb.toString()
+    } ?: error("No se pudo abrir el archivo seleccionado.")
+}
+
+private fun importReadErrorMessage(err: Throwable): String =
+    if (err is ImportFileTooLargeException) {
+        "El archivo supera el tamaño máximo soportado (10 MB)."
+    } else {
+        "No se pudo leer el archivo seleccionado."
+    }

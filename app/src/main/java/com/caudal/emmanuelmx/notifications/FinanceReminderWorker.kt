@@ -18,6 +18,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.caudal.emmanuelmx.MainActivity
 import com.caudal.emmanuelmx.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,10 +33,18 @@ class FinanceReminderWorker(
 
     override suspend fun doWork(): Result {
         val store = NotificationStore(applicationContext)
-        val prefs = store.getPreferences()
+        val prefs = runCatching { store.getPreferences() }.getOrNull() ?: return Result.success()
         if (!prefs.masterEnabled) return Result.success()
 
-        val snapshot = store.loadSnapshot() ?: return Result.success()
+        // Session guard: a signed-out device (or one whose session was cleared for
+        // privacy) must never surface financial reminders, even if a stale
+        // snapshot survived in the local cache.
+        val hasActiveUser = runCatching {
+            Firebase.auth.currentUser != null
+        }.getOrDefault(false)
+        if (!hasActiveUser) return Result.success()
+
+        val snapshot = runCatching { store.loadSnapshot() }.getOrNull() ?: return Result.success()
         NotificationHelper.ensureChannels(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -56,6 +66,15 @@ class FinanceReminderWorker(
         )
 
         alerts.forEach { alert ->
+            // LOCK-SCREEN PRIVACY: financial details are hidden on the lock screen
+            // by default (VISIBILITY_PRIVATE). The public version shown on the lock
+            // screen is a generic, content-free notice; the full detail (titles
+            // and amounts) is only visible in the notification shade after unlock.
+            val publicVersion = NotificationCompat.Builder(applicationContext, alert.channel.channelId)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(applicationContext.getString(R.string.app_name))
+                .setContentText(applicationContext.getString(R.string.notif_public_version))
+                .build()
             val notification = NotificationCompat.Builder(applicationContext, alert.channel.channelId)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(alert.title)
@@ -64,11 +83,12 @@ class FinanceReminderWorker(
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setVisibility(
                     if (snapshot.hideBalances || snapshot.flagSecureEnabled) {
-                        NotificationCompat.VISIBILITY_PRIVATE
+                        NotificationCompat.VISIBILITY_SECRET
                     } else {
-                        NotificationCompat.VISIBILITY_PUBLIC
+                        NotificationCompat.VISIBILITY_PRIVATE
                     }
                 )
+                .setPublicVersion(publicVersion)
                 .setContentIntent(openIntent)
                 .setAutoCancel(true)
                 .build()

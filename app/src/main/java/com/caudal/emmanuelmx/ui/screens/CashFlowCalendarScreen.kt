@@ -88,7 +88,9 @@ fun CashFlowCalendarScreen(
 
     val (firstWeekdayOffset, daysInMonth) = remember(monthKey) {
         val parts = monthKey.split("-")
-        val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+        // Fallback to the CURRENT year (a hardcoded 2026 would silently render
+        // January 2026 for any malformed key).
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: Calendar.getInstance().get(Calendar.YEAR)
         val month = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
         val cal = Calendar.getInstance().apply {
             set(Calendar.YEAR, year)

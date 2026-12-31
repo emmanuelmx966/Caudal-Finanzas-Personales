@@ -6,8 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +39,12 @@ data class PendingOfflineTransaction(
  * Durable local FIFO queue persisted in Jetpack DataStore for offline-first transaction
  * recording. Guarantees zero data loss on disconnect, deduplicates by `clientRequestId`,
  * and applies last-write-wins timestamp conflict resolution if the same request is updated.
+ *
+ * SECURITY: the serialized queue (full financial transactions: amounts, notes,
+ * categories, account references) is encrypted at rest with AES-256-GCM through a
+ * non-exportable Android Keystore key before it ever touches the DataStore file.
+ * Values written before this hardening (plaintext JSON) are still readable and are
+ * transparently re-encrypted on the next write (automatic migration).
  */
 class OfflineSyncQueue(private val context: Context) {
 
@@ -44,8 +52,8 @@ class OfflineSyncQueue(private val context: Context) {
 
     val pendingItems: Flow<List<PendingOfflineTransaction>> =
         context.offlineQueueDataStore.data.map { prefs ->
-            decodeQueue(prefs[keyQueue].orEmpty())
-        }
+            decodeStoredPayload(prefs[keyQueue].orEmpty())
+        }.flowOn(Dispatchers.Default)
 
     suspend fun getPending(userId: String? = null): List<PendingOfflineTransaction> {
         val all = pendingItems.first()
@@ -54,20 +62,54 @@ class OfflineSyncQueue(private val context: Context) {
 
     suspend fun enqueue(item: PendingOfflineTransaction) {
         context.offlineQueueDataStore.edit { prefs ->
-            val current = decodeQueue(prefs[keyQueue].orEmpty())
+            val current = decodeStoredPayload(prefs[keyQueue].orEmpty())
             val merged = mergeWithLastWriteWins(current, item)
-            prefs[keyQueue] = encodeQueue(merged)
+            prefs[keyQueue] = encryptStoredPayload(encodeQueue(merged))
         }
     }
 
     suspend fun removeByRequestId(clientRequestId: String) {
         context.offlineQueueDataStore.edit { prefs ->
-            val current = decodeQueue(prefs[keyQueue].orEmpty())
-            prefs[keyQueue] = encodeQueue(current.filterNot { it.clientRequestId == clientRequestId })
+            val current = decodeStoredPayload(prefs[keyQueue].orEmpty())
+            prefs[keyQueue] = encryptStoredPayload(
+                encodeQueue(current.filterNot { it.clientRequestId == clientRequestId })
+            )
         }
     }
 
+    /** Clears every pending transaction (used on secure sign-out). */
+    suspend fun clearAll() {
+        context.offlineQueueDataStore.edit { prefs -> prefs.remove(keyQueue) }
+    }
+
+    /**
+     * Reads either the current Keystore-wrapped envelope or a legacy plaintext payload.
+     * Never throws: unreadable/corrupted records degrade to an empty queue instead of
+     * crashing the sync layer.
+     */
+    private fun decodeStoredPayload(stored: String): List<PendingOfflineTransaction> {
+        if (stored.isBlank()) return emptyList()
+        if (stored.startsWith(ENVELOPE_PREFIX_V1)) {
+            val wrapped = stored.removePrefix(ENVELOPE_PREFIX_V1)
+            val plain = runCatching { KeystoreCipher.unwrap(KEY_ALIAS, wrapped) }.getOrNull()
+                ?: return emptyList()
+            return runCatching { decodeQueue(String(plain, Charsets.UTF_8)) }.getOrDefault(emptyList())
+        }
+        return decodeQueue(stored)
+    }
+
+    private fun encryptStoredPayload(plainJson: String): String =
+        "$ENVELOPE_PREFIX_V1${KeystoreCipher.wrap(KEY_ALIAS, plainJson.toByteArray(Charsets.UTF_8))}"
+
     companion object {
+        private const val ENVELOPE_PREFIX_V1 = "ks_v1:"
+
+        /**
+         * Dedicated key alias so that rotating the PIN master key never invalidates
+         * queued transactions (and vice versa).
+         */
+        private const val KEY_ALIAS = "caudal_offline_queue_master_key_v1"
+
         /**
          * Pure-JVM last-write-wins merge keyed by `clientRequestId`.
          * Preserves FIFO ordering for distinct requests.

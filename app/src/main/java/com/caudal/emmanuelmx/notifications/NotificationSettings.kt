@@ -129,6 +129,14 @@ class NotificationStore(private val context: Context) {
         return decodeSnapshot(raw)
     }
 
+    /**
+     * Drops the cached reminder snapshot (debt/bill/budget/goal names and amounts) so
+     * background workers cannot leak a previous session's finances after sign-out.
+     */
+    suspend fun clearSnapshot() {
+        context.notificationDataStore.edit { p -> p.remove(Keys.SNAPSHOT_JSON) }
+    }
+
     companion object {
         fun encodeSnapshot(s: CachedReminderSnapshot): String {
             val root = JSONObject()
@@ -264,15 +272,24 @@ class NotificationStore(private val context: Context) {
             }
             val alerts = mutableListOf<ReminderNotification>()
             val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-            val tomorrowDay = Calendar.getInstance().apply {
+            val tomorrowCal = Calendar.getInstance().apply {
                 timeInMillis = nowMillis
                 add(Calendar.DAY_OF_MONTH, 1)
-            }.get(Calendar.DAY_OF_MONTH)
+            }
+            val tomorrowDay = tomorrowCal.get(Calendar.DAY_OF_MONTH)
+            val daysInTomorrowsMonth = tomorrowCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+            // Due-days 29–31 do not exist in shorter months (e.g. February):
+            // clamp to the month length so the reminder fires on the last day
+            // instead of being silently skipped.
+            val effectiveTomorrowDay = tomorrowDay
             val oneDayMs = 86_400_000L
 
             if (prefs.debtReminders) {
                 snapshot.debts
-                    .filter { it.remainingCents > 0L && it.dueDayOfMonth == tomorrowDay }
+                    .filter { debt ->
+                        debt.remainingCents > 0L &&
+                            debt.dueDayOfMonth.coerceAtMost(daysInTomorrowsMonth) == effectiveTomorrowDay
+                    }
                     .forEachIndexed { idx, debt ->
                         alerts.add(
                             ReminderNotification(

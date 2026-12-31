@@ -47,7 +47,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.caudal.emmanuelmx.R
 import com.caudal.emmanuelmx.data.FormatUtils
@@ -57,6 +59,7 @@ import com.caudal.emmanuelmx.domain.TransactionFilterCriteria
 import com.caudal.emmanuelmx.domain.TransactionSearchEngine
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
+import com.caudal.emmanuelmx.ui.components.DeleteConfirmDialog
 import com.caudal.emmanuelmx.ui.components.EditorialCard
 import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
 import com.caudal.emmanuelmx.ui.components.MonthSelectorBar
@@ -150,6 +153,10 @@ fun TransactionsScreen(
     if (showAmountFilterDialog) {
         var draftMin by remember { mutableStateOf(minAmountInput) }
         var draftMax by remember { mutableStateOf(maxAmountInput) }
+        val minParseError = FormatUtils.parseAmountToCents(draftMin.trim())?.let { it < 0L } ?: false
+        val maxCents = FormatUtils.parseAmountToCents(draftMax.trim())
+        val minCents = FormatUtils.parseAmountToCents(draftMin.trim())
+        val rangeInvalid = minCents != null && maxCents != null && minCents > maxCents
         AlertDialog(
             onDismissRequest = { showAmountFilterDialog = false },
             title = { Text("Filtrar por monto (${data.currencySymbol})") },
@@ -159,6 +166,8 @@ fun TransactionsScreen(
                         value = draftMin,
                         onValueChange = { draftMin = it },
                         label = { Text("Monto mínimo") },
+                        isError = minParseError || rangeInvalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -166,19 +175,30 @@ fun TransactionsScreen(
                     OutlinedTextField(
                         value = draftMax,
                         onValueChange = { draftMax = it },
-                        label = { Text("Monto máximo") },
+                        isError = rangeInvalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (rangeInvalid) {
+                        Text(
+                            "El monto mínimo no puede superar el máximo.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    minAmountInput = draftMin.trim()
-                    maxAmountInput = draftMax.trim()
-                    showAmountFilterDialog = false
-                }) { Text("Aplicar") }
+                TextButton(
+                    enabled = !minParseError && !rangeInvalid,
+                    onClick = {
+                        minAmountInput = draftMin.trim()
+                        maxAmountInput = draftMax.trim()
+                        showAmountFilterDialog = false
+                    }
+                ) { Text("Aplicar") }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -295,12 +315,24 @@ fun TransactionsScreen(
                                     Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
                                     Text(" Restaurar")
                                 }
+                                var confirmPermDelete by remember { mutableStateOf(false) }
                                 OutlinedButton(
-                                    onClick = { onPermanentDeleteTransaction(tx) },
+                                    onClick = { confirmPermDelete = true },
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
                                     Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                                     Text(" Borrar", color = MaterialTheme.colorScheme.error)
+                                }
+                                if (confirmPermDelete) {
+                                    DeleteConfirmDialog(
+                                        title = "Borrar definitivamente",
+                                        message = "Este movimiento se archivará de forma permanente y no podrá restaurarse desde la papelera. ¿Continuar?",
+                                        onConfirm = {
+                                            confirmPermDelete = false
+                                            onPermanentDeleteTransaction(tx)
+                                        },
+                                        onDismiss = { confirmPermDelete = false }
+                                    )
                                 }
                             }
                         }

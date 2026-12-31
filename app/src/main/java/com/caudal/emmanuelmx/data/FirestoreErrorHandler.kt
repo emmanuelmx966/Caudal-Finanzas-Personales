@@ -1,11 +1,8 @@
 package com.caudal.emmanuelmx.data
 
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import org.json.JSONArray
 import org.json.JSONObject
 
 enum class OperationType(val value: String) {
@@ -27,32 +24,21 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val currentUser = try {
-        Firebase.auth.currentUser
-    } catch (_: Exception) {
-        null
-    }
-
-    val providerInfoList = currentUser?.providerData?.map { provider ->
-        JSONObject().apply {
-            put("providerId", provider.providerId)
-            put("email", provider.email)
-        }
-    } ?: emptyList()
-
-    val authInfoJson = JSONObject().apply {
-        put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
-        put("emailVerified", currentUser?.isEmailVerified)
-        put("tenantId", currentUser?.tenantId)
-        put("providerInfo", JSONArray(providerInfoList))
-    }
+    // PRIVACY: no PII (email, uid, provider identity) is written to system logs.
+    // Logcat can be captured through bug reports, MDM tooling, or on rooted
+    // devices; a personal-finance app must never leak account identifiers there.
+    // The error message of a FirestoreException only contains status details,
+    // never user identity. The account info that the old payload embedded has no
+    // diagnostic value for a connectivity/permission failure and is removed.
+    val safeMessage = (rootError.message ?: rootError.toString())
+        .filterNot { it.isISOControl() && it != ' ' }
+        .take(500)
 
     val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
+        put("error", safeMessage)
         put("operationType", operationType.value)
         put("path", path)
-        put("authInfo", authInfoJson)
+        put("errorClass", rootError.javaClass.simpleName)
     }
 
     val jsonString = errorInfoJson.toString()

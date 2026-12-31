@@ -3,7 +3,6 @@ package com.caudal.emmanuelmx.domain.usecases
 import com.caudal.emmanuelmx.data.Debt
 import com.caudal.emmanuelmx.data.PlanningRepository
 import com.caudal.emmanuelmx.domain.FinanceCalculations
-import java.util.UUID
 import javax.inject.Inject
 
 data class DebtPaymentOutcome(
@@ -24,7 +23,7 @@ class ProcessDebtPaymentUseCase @Inject constructor(
         debt: Debt,
         amountCents: Long,
         accountId: String?,
-        clientRequestId: String = UUID.randomUUID().toString()
+        clientRequestId: String = ""
     ): Result<DebtPaymentOutcome> {
         if (userId.isBlank()) {
             return Result.failure(IllegalArgumentException("Sesión de usuario inválida."))
@@ -47,12 +46,20 @@ class ProcessDebtPaymentUseCase @Inject constructor(
         )
         val willPayOff = amountCents >= debt.remainingAmountCents
 
+        // DETERMINISTIC IDEMPOTENCY: key = debt + amount + remaining balance at
+        // the moment of the action. Retries of the same logical payment (double
+        // tap, dropped network response) reuse the key and are deduplicated by
+        // the repository; a *new* payment sees an updated remaining balance and
+        // gets a fresh key. Charset matches sanitizeRequestId ([A-Za-z0-9_-]).
+        val reqId = clientRequestId.ifBlank {
+            "debt_${debt.id}_${amountCents}_${debt.remainingAmountCents}"
+        }
         return planningRepository.recordDebtPayment(
             userId = userId,
             debt = debt,
             amountCents = amountCents,
             accountId = accountId,
-            clientRequestId = clientRequestId.ifBlank { UUID.randomUUID().toString() }
+            clientRequestId = reqId
         ).map {
             DebtPaymentOutcome(
                 coversMonthlyInterest = coversInterest,

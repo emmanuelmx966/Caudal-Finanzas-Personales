@@ -501,13 +501,21 @@ fun AnalyticsScreen(
 
         // Executive summary card
         item {
+            // "Todo" (all time) previously divided by a fixed 30, overstating the
+            // daily average; derive the real day span from the data instead.
             val daysDiv = when (periodOption) {
                 0 -> 30
                 1 -> 90
                 2 -> 180
-                else -> 30
+                else -> {
+                    val minDate = periodTransactions.minOfOrNull { it.dateMillis }
+                    val maxDate = periodTransactions.maxOfOrNull { it.dateMillis }
+                    if (minDate != null && maxDate != null && maxDate > minDate) {
+                        (((maxDate - minDate) / 86_400_000L) + 1L).coerceIn(1L, 3650L).toInt()
+                    } else 30
+                }
             }
-            val avgDaily = periodExpense / daysDiv
+            val avgDaily = if (daysDiv > 0) periodExpense / daysDiv else 0L
             val topCategory = expenseBreakdown.firstOrNull()
             EditorialCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

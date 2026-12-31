@@ -161,7 +161,10 @@ object FinancialInsightsEngine {
             }
             val due = card.paymentDueDay?.toInt()
             if (due != null) {
-                val diff = if (due >= todayDay) due - todayDay else (daysInCurMonth - todayDay) + due
+                // Clamp to the actual month length: a due-day of 31 never exists in
+                // a 30-day month (and silently pointed at a phantom date before).
+                val effectiveDue = due.coerceAtMost(daysInCurMonth)
+                val diff = if (effectiveDue >= todayDay) effectiveDue - todayDay else (daysInCurMonth - todayDay) + effectiveDue
                 if (diff in 0..4) {
                     insights += FinancialInsight(
                         id = "card_due_${card.id}",
@@ -378,10 +381,12 @@ object FinancialInsightsEngine {
     }
 
     private fun monthlyEquivalentCents(bill: RecurringBill): Long = when (bill.recurrenceFrequency) {
-        RecurrenceFrequency.WEEKLY -> bill.amountCents * 4L
-        RecurrenceFrequency.BIWEEKLY -> bill.amountCents * 2L
+        // 52 weeks / 12 months ≈ 4.333: using exactly 4 overstates monthly cost by
+        // ~8%, which flows into the "annual waste" recommendation. Round to cents.
+        RecurrenceFrequency.WEEKLY -> Math.round(bill.amountCents * (52.0 / 12.0)).toLong()
+        RecurrenceFrequency.BIWEEKLY -> Math.round(bill.amountCents * (26.0 / 12.0)).toLong()
         RecurrenceFrequency.MONTHLY -> bill.amountCents
-        RecurrenceFrequency.YEARLY -> bill.amountCents / 12L
+        RecurrenceFrequency.YEARLY -> Math.round(bill.amountCents / 12.0).toLong()
     }
 
     fun normalizeLang(tag: String): String = when {

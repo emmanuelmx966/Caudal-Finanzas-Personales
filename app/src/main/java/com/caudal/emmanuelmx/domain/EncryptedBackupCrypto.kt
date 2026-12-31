@@ -24,12 +24,31 @@ object EncryptedBackupCrypto {
     private const val KEY_BITS = 256
     private const val GCM_TAG_BITS = 128
     private const val MIN_PASSPHRASE_LENGTH = 8
+    private const val MIN_DISTINCT_CHARS = 4
 
     fun validatePassphrase(passphrase: String): Result<Unit> {
         if (passphrase.isBlank() || passphrase.length < MIN_PASSPHRASE_LENGTH) {
             return Result.failure(
                 IllegalArgumentException(
                     "La contraseña del respaldo debe tener al menos $MIN_PASSPHRASE_LENGTH caracteres (no uses tu PIN de 4 dígitos)."
+                )
+            )
+        }
+        // Hardening: a digits-only passphrase is numerically brute-forceable
+        // offline against the PBKDF2 envelope; reject it outright.
+        if (passphrase.all { it.isDigit() }) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "La contraseña del respaldo no puede ser solo números: mezcla letras, números y símbolos."
+                )
+            )
+        }
+        // Hardening: reject trivially repetitive passphrases (e.g. "aaaaaaaa")
+        // whose entropy is effectively one character.
+        if (passphrase.distinct().size < MIN_DISTINCT_CHARS) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "La contraseña del respaldo es demasiado repetitiva: usa caracteres variados."
                 )
             )
         }

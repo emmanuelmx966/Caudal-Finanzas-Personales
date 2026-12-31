@@ -1,30 +1,21 @@
 package com.caudal.emmanuelmx.data
 
 import android.content.Context
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
-import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
-import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 
 private val Context.securityDataStore: DataStore<Preferences> by preferencesDataStore(name = "caudal_security")
@@ -33,12 +24,19 @@ data class LocalSecuritySettings(
     val biometricEnabled: Boolean = false,
     val pinHash: String = "",
     val autoLockMinutes: Int = 5,
-    val flagSecureEnabled: Boolean = false,
+    val flagSecureEnabled: Boolean = true,
     val fontScaleKey: String = "MEDIUM",
     val onboardingCompleted: Boolean = false,
-    val languageTag: String = "SYSTEM"
+    val languageTag: String = "SYSTEM",
+    val pinFailedAttempts: Int = 0,
+    val pinLockoutUntilMillis: Long = 0L
 ) {
     val hasPin: Boolean get() = pinHash.isNotBlank()
+
+    fun pinLockoutRemainingMillis(nowMillis: Long = System.currentTimeMillis()): Long =
+        (pinLockoutUntilMillis - nowMillis).coerceAtLeast(0L)
+
+    val isPinLockedOut: Boolean get() = pinLockoutUntilMillis > System.currentTimeMillis()
 }
 
 /**
@@ -98,6 +96,8 @@ class SecurityPreferences(private val context: Context) {
         val FONT_SCALE = stringPreferencesKey("font_scale_key")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val APP_LANGUAGE = stringPreferencesKey("app_language_tag")
+        val PIN_FAILED_ATTEMPTS = intPreferencesKey("pin_failed_attempts")
+        val PIN_LOCKOUT_UNTIL = longPreferencesKey("pin_lockout_until_millis")
     }
 
     val settings: Flow<LocalSecuritySettings> = context.securityDataStore.data.map { prefs ->
@@ -105,10 +105,14 @@ class SecurityPreferences(private val context: Context) {
             biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
             pinHash = prefs[Keys.PIN_BLOB_WRAPPED].orEmpty(),
             autoLockMinutes = prefs[Keys.AUTO_LOCK_MIN] ?: 5,
-            flagSecureEnabled = prefs[Keys.FLAG_SECURE] ?: false,
+            // Privacy-first default: FLAG_SECURE (screenshots/recents thumbnail blocked)
+            // is ON unless the user explicitly disables it.
+            flagSecureEnabled = prefs[Keys.FLAG_SECURE] ?: true,
             fontScaleKey = prefs[Keys.FONT_SCALE] ?: "MEDIUM",
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
-            languageTag = prefs[Keys.APP_LANGUAGE] ?: "SYSTEM"
+            languageTag = prefs[Keys.APP_LANGUAGE] ?: "SYSTEM",
+            pinFailedAttempts = prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0,
+            pinLockoutUntilMillis = prefs[Keys.PIN_LOCKOUT_UNTIL] ?: 0L
         )
     }
 
@@ -158,12 +162,18 @@ class SecurityPreferences(private val context: Context) {
     /**
      * Verifies [rawPin] against [storedBlob] and transparently upgrades legacy `pbkdf2_v2`
      * records to `pbkdf2_v3` (310,000 iterations, fresh CSPRNG salt) upon success.
+     * Enforced PIN rate limiting: verification is refused while the account is in
+     * lockout, and every failed attempt persists the escalating backoff.
      */
     suspend fun verifyPinAsync(rawPin: String, storedBlob: String): Boolean {
         if (storedBlob.isBlank() || rawPin.length != 4) return false
+        if (isPinLockedOut()) return false
         val outcome = verifyWrappedBlob(rawPin, storedBlob)
-        if (outcome.verified && outcome.needsUpgrade) {
-            setPin(rawPin)
+        if (outcome.verified) {
+            if (outcome.needsUpgrade) setPin(rawPin)
+            registerSuccessfulPinUnlock()
+        } else {
+            registerFailedPinAttempt()
         }
         return outcome.verified
     }
@@ -171,15 +181,59 @@ class SecurityPreferences(private val context: Context) {
     /**
      * Synchronous verification helper used by the Compose LockScreen callback.
      * Transparently migrates legacy `pbkdf2_v2` hashes to `pbkdf2_v3` on match.
+     * Brute-force resistant: 5 consecutive failures trigger an exponential
+     * lockout (30s → 60s → 120s → 240s → 480s, capped at 15 minutes) that
+     * survives process death; only a successful unlock resets the counter.
      */
     fun verifyPin(rawPin: String, storedBlob: String): Boolean {
         if (storedBlob.isBlank() || rawPin.length != 4) return false
+        if (isPinLockedOut()) return false
         val outcome = verifyWrappedBlob(rawPin, storedBlob)
-        if (outcome.verified && outcome.needsUpgrade) {
-            runCatching { runBlocking { setPin(rawPin) } }
+        if (outcome.verified) {
+            if (outcome.needsUpgrade) {
+                runCatching { runBlocking { setPin(rawPin) } }
+            }
+            runCatching { runBlocking { registerSuccessfulPinUnlock() } }
+        } else {
+            runCatching { runBlocking { registerFailedPinAttempt() } }
         }
         return outcome.verified
     }
+
+    /**
+     * Registers one failed PIN attempt and persists the escalated lockout.
+     * Backoff schedule: attempts 1–4 free, then 30s * 2^(n-5) capped at 15 min.
+     */
+    suspend fun registerFailedPinAttempt(nowMillis: Long = System.currentTimeMillis()) {
+        context.securityDataStore.edit { prefs ->
+            val attempts = (prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0) + 1
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = attempts
+            if (attempts >= MAX_ATTEMPTS_BEFORE_LOCKOUT) {
+                val exponent = (attempts - MAX_ATTEMPTS_BEFORE_LOCKOUT).coerceAtMost(5)
+                val lockoutMillis = (LOCKOUT_BASE_MILLIS shl exponent).coerceAtMost(LOCKOUT_MAX_MILLIS)
+                prefs[Keys.PIN_LOCKOUT_UNTIL] = nowMillis + lockoutMillis
+            }
+        }
+    }
+
+    suspend fun registerSuccessfulPinUnlock() {
+        context.securityDataStore.edit { prefs ->
+            if (prefs[Keys.PIN_FAILED_ATTEMPTS] != null || prefs[Keys.PIN_LOCKOUT_UNTIL] != null) {
+                prefs.remove(Keys.PIN_FAILED_ATTEMPTS)
+                prefs.remove(Keys.PIN_LOCKOUT_UNTIL)
+            }
+        }
+    }
+
+    fun isPinLockedOut(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        pinLockoutRemainingMillis(nowMillis) > 0L
+
+    fun pinLockoutRemainingMillis(nowMillis: Long = System.currentTimeMillis()): Long =
+        runCatching {
+            runBlocking {
+                context.securityDataStore.data.first()[Keys.PIN_LOCKOUT_UNTIL] ?: 0L
+            }
+        }.getOrDefault(0L).let { (it - nowMillis).coerceAtLeast(0L) }
 
     private data class VerifyOutcome(val verified: Boolean, val needsUpgrade: Boolean)
 
@@ -188,7 +242,7 @@ class SecurityPreferences(private val context: Context) {
         val iterations = iterationsForScheme(scheme) ?: return VerifyOutcome(false, false)
         val pinChars = rawPin.toCharArray()
         return try {
-            val payloadBytes = unwrapWithKeystore(wrapped)
+            val payloadBytes = KeystoreCipher.unwrap(KEY_ALIAS, wrapped)
             val payloadStr = String(payloadBytes, Charsets.UTF_8)
             payloadBytes.fill(0)
             val verified = verifyPbkdf2Record(pinChars, payloadStr, expectedIterations = iterations)
@@ -203,70 +257,21 @@ class SecurityPreferences(private val context: Context) {
         }
     }
 
-    private fun getOrCreateKeystoreKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                val strongBoxSpec = KeyGenParameterSpec.Builder(
-                    KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .setIsStrongBoxBacked(true)
-                    .build()
-                generator.init(strongBoxSpec)
-                return generator.generateKey()
-            } catch (_: StrongBoxUnavailableException) {
-                // Dedicated StrongBox chip unavailable; fall back to hardware TEE Keystore.
-            }
-        }
-        val teeSpec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        generator.init(teeSpec)
-        return generator.generateKey()
-    }
-
-    private fun wrapWithKeystore(plainBytes: ByteArray): String {
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreKey())
-        val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-        val ctB64 = Base64.encodeToString(cipher.doFinal(plainBytes), Base64.NO_WRAP)
-        return "$ivB64:$ctB64"
-    }
-
-    private fun unwrapWithKeystore(wrapped: String): ByteArray {
-        val pieces = wrapped.split(":")
-        require(pieces.size == 2) { "Formato de credencial cifrada inválido." }
-        val iv = Base64.decode(pieces[0], Base64.NO_WRAP)
-        val cipherText = Base64.decode(pieces[1], Base64.NO_WRAP)
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(cipherText)
-    }
+    private fun wrapWithKeystore(plainBytes: ByteArray): String = KeystoreCipher.wrap(KEY_ALIAS, plainBytes)
 
     companion object {
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "caudal_pin_master_key_v3"
-        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val GCM_TAG_BITS = 128
 
         const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
         const val PBKDF2_ITERATIONS_V2 = 100_000
         const val PBKDF2_ITERATIONS_V3 = 310_000
         const val SALT_BYTES = 32
         const val KEY_LENGTH_BITS = 256
+
+        // --- PIN brute-force rate limiting (escalating backoff) ---
+        const val MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
+        const val LOCKOUT_BASE_MILLIS = 30_000L        // 30 s
+        const val LOCKOUT_MAX_MILLIS = 15 * 60_000L   // 15 min cap
 
         const val HASH_SCHEME_V2 = "pbkdf2_v2"
         const val HASH_SCHEME_V3 = "pbkdf2_v3"

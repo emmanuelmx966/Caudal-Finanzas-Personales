@@ -1,19 +1,30 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   Data extraction rules (Android 12+ / API 31+).
+   Sensitive local state must not participate in cloud backup nor device-to-device
+   transfer: the offline sync queue stores pending financial transactions, the
+   security DataStore holds the (Keystore-wrapped, device-bound) PIN verifier and
+   lock settings, and the remaining stores cache financial snapshots and metadata.
+   Portability is provided by the app's own encrypted backup (AES-256-GCM .caudal
+   files and Google Drive appDataFolder) plus Firestore cloud sync after sign-in.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="datastore/caudal_offline_queue.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_security.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_drive_meta.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_fx_rates.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_notifications.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_widget.preferences_pb" />
+        <exclude domain="sharedpref" path="caudal_locale_prefs.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="datastore/caudal_offline_queue.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_security.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_drive_meta.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_fx_rates.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_notifications.preferences_pb" />
+        <exclude domain="file" path="datastore/caudal_widget.preferences_pb" />
+        <exclude domain="sharedpref" path="caudal_locale_prefs.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>
