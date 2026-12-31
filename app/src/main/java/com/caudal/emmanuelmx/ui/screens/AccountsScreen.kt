@@ -59,7 +59,8 @@ import com.caudal.emmanuelmx.ui.components.AnimatedLinearMeter
 import com.caudal.emmanuelmx.ui.components.CategoryBadge
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
 import com.caudal.emmanuelmx.ui.components.EditorialCard
-import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
+import com.caudal.emmanuelmx.ui.components.CaudalEmptyState
+import com.caudal.emmanuelmx.ui.theme.CaudalIllustration
 import com.caudal.emmanuelmx.ui.components.SectionHeader
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
 import com.caudal.emmanuelmx.ui.components.StatusPill
@@ -181,13 +182,13 @@ fun AccountsScreen(
                 if (data.activeAccounts.isEmpty()) {
                     item {
                         EditorialCard {
-                            EmptyStatePanel(
+                            CaudalEmptyState(
+                                illustration = CaudalIllustration.EMPTY_ACCOUNTS,
                                 title = "Sin cuentas activas",
                                 message = "Crea tus cuentas bancarias, efectivo, ahorros, inversiones o tarjetas de crédito.",
                                 actionLabel = stringResource(R.string.action_create_basic_accounts),
                                 onAction = onCreateBasicAccounts,
-                                secondaryActionLabel = "Crear cuenta personalizada",
-                                onSecondaryAction = onAddAccount
+                                testTag = "accounts_empty_state"
                             )
                         }
                     }
@@ -291,11 +292,13 @@ fun AccountsScreen(
                 if (data.goals.isEmpty()) {
                     item {
                         EditorialCard {
-                            EmptyStatePanel(
+                            CaudalEmptyState(
+                                illustration = CaudalIllustration.EMPTY_GOALS,
                                 title = "Define tus metas",
                                 message = "Ahorra para un fondo de emergencia, viaje, hogar o cualquier objetivo con seguimiento claro.",
                                 actionLabel = "Crear primera meta",
-                                onAction = onAddGoal
+                                onAction = onAddGoal,
+                                testTag = "goals_empty_state"
                             )
                         }
                     }
@@ -368,11 +371,13 @@ fun AccountsScreen(
                 if (data.debts.isEmpty()) {
                     item {
                         EditorialCard {
-                            EmptyStatePanel(
+                            CaudalEmptyState(
+                                illustration = CaudalIllustration.EMPTY_DEBTS,
                                 title = "Sin deudas ni préstamos",
                                 message = "Registra créditos, préstamos personales o dinero que prestaste para llevar control de abonos.",
                                 actionLabel = "Registrar deuda o préstamo",
-                                onAction = onAddDebt
+                                onAction = onAddDebt,
+                                testTag = "debts_empty_state"
                             )
                         }
                     }

@@ -53,7 +53,8 @@ import com.caudal.emmanuelmx.ui.components.CategoryDonutChart
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
 import com.caudal.emmanuelmx.ui.components.CaudalStaggeredSection
 import com.caudal.emmanuelmx.ui.components.EditorialCard
-import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
+import com.caudal.emmanuelmx.ui.components.CaudalEmptyState
+import com.caudal.emmanuelmx.ui.theme.CaudalIllustration
 import com.caudal.emmanuelmx.ui.components.MonthlyExpenseHeatmap
 import com.caudal.emmanuelmx.ui.components.SavingsLineAreaChart
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
@@ -392,12 +393,12 @@ fun AnalyticsScreen(
                         modifier = Modifier.semantics { heading() }
                     )
                     if (expenseBreakdown.isEmpty()) {
-                        EmptyStatePanel(
+                        CaudalEmptyState(
+                            illustration = CaudalIllustration.EMPTY_SEARCH,
                             title = "Sin gastos en este periodo",
                             message = "Cuando registres gastos, verás exactamente en qué se va tu dinero.",
                             actionLabel = "Registrar gasto",
-                            onAction = onAddTransaction,
-                            showIllustration = false
+                            onAction = onAddTransaction
                         )
                     } else {
                         Spacer(Modifier.height(8.dp))

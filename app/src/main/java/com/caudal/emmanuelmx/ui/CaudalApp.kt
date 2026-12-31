@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -195,9 +196,12 @@ fun CaudalApp(
     onToggleBiometric: (Boolean) -> Unit,
     onSavePin: (String) -> Unit,
     onRemovePin: () -> Unit,
-    onVerifyCurrentPin: (String) -> Boolean = { false },
+    onVerifyCurrentPin: suspend (String) -> Boolean = { false },
     onUpdateAutoLockMinutes: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit = {},
+    /** F3.5: persists the device-wide read-only flag (called after PIN re-auth). */
+    onToggleReadOnly: (Boolean) -> Unit = {},
     onUpdateFontScale: (String) -> Unit,
     onUpdateLanguage: (String) -> Unit = {},
     onCompleteOnboarding: () -> Unit
@@ -457,37 +461,40 @@ fun CaudalApp(
                             }
                         },
                         floatingActionButton = {
-                            if (currentRoute == Routes.OVERVIEW) {
-                                ExtendedFloatingActionButton(
-                                    onClick = {
-                                        activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
-                                    },
-                                    icon = {
+                            // F3.5: read-only mode hides every creation affordance.
+                            if (!securitySettings.readOnlyEnabled) {
+                                if (currentRoute == Routes.OVERVIEW) {
+                                    ExtendedFloatingActionButton(
+                                        onClick = {
+                                            activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = { Text(stringResource(R.string.action_register), style = MaterialTheme.typography.labelLarge) },
+                                        shape = CircleShape,
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.testTag("fab_add_transaction")
+                                    )
+                                } else if (currentRoute != Routes.ANALYTICS && currentRoute != Routes.CALENDAR) {
+                                    FloatingActionButton(
+                                        onClick = {
+                                            activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
+                                        },
+                                        shape = CircleShape,
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.testTag("fab_add_transaction")
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Add,
-                                            contentDescription = null
+                                            contentDescription = stringResource(R.string.cd_add_transaction)
                                         )
-                                    },
-                                    text = { Text(stringResource(R.string.action_register), style = MaterialTheme.typography.labelLarge) },
-                                    shape = CircleShape,
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.testTag("fab_add_transaction")
-                                )
-                            } else if (currentRoute != Routes.ANALYTICS && currentRoute != Routes.CALENDAR) {
-                                FloatingActionButton(
-                                    onClick = {
-                                        activeSheet = ActiveSheet.Transaction(null, TransactionType.EXPENSE)
-                                    },
-                                    shape = CircleShape,
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.testTag("fab_add_transaction")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = stringResource(R.string.cd_add_transaction)
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -593,6 +600,36 @@ fun CaudalApp(
                                         }
                                     }
                                 }
+
+                                // F3.5 — persistent read-only indicator (all screens).
+                                AnimatedVisibility(visible = securitySettings.readOnlyEnabled) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("read_only_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "Modo solo lectura · Desactívalo en Ajustes para editar",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     contentAlignment = Alignment.TopCenter
@@ -652,7 +689,8 @@ fun CaudalApp(
                                             onEditTransaction = { activeSheet = ActiveSheet.Transaction(it, it.transactionType) },
                                             onRestoreTransaction = { transactionsViewModel.restoreTransaction(it) },
                                             onPermanentDeleteTransaction = { transactionsViewModel.permanentlyDeleteTransaction(it) },
-                                            onOpenProfile = { activeSheet = ActiveSheet.Profile }
+                                            onOpenProfile = { activeSheet = ActiveSheet.Profile },
+                                            onSoftDeleteTransaction = { transactionsViewModel.softDeleteTransactionWithUndo(it) }
                                         )
                                     }
 
@@ -968,6 +1006,9 @@ fun CaudalApp(
                         onOpenPinSetup = { activeSheet = ActiveSheet.PinSetup },
                         onUpdateAutoLockMinutes = onUpdateAutoLockMinutes,
                         onToggleFlagSecure = onToggleFlagSecure,
+                        onToggleDynamicColor = onToggleDynamicColor,
+                        onToggleReadOnly = onToggleReadOnly,
+                        verifyCurrentPin = if (securitySettings.hasPin) onVerifyCurrentPin else null,
                         onOpenCustomCategories = { activeSheet = ActiveSheet.CustomCategories },
                         onExportCsv = {
                             // File I/O + serialization off the main thread (ANR risk).

@@ -1,11 +1,14 @@
 package com.caudal.emmanuelmx.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +16,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -31,7 +35,7 @@ data class FinanceSemanticColors(
     val goldContainer: Color
 )
 
-private val LightSemanticColors = FinanceSemanticColors(
+internal val LightSemanticColors = FinanceSemanticColors(
     income = IncomeGreen,
     incomeContainer = IncomeGreenContainer,
     expense = ExpenseCoral,
@@ -44,7 +48,7 @@ private val LightSemanticColors = FinanceSemanticColors(
     goldContainer = GoldSecondaryContainer
 )
 
-private val DarkSemanticColors = FinanceSemanticColors(
+internal val DarkSemanticColors = FinanceSemanticColors(
     income = IncomeGreenDark,
     incomeContainer = IncomeGreenContainerDark,
     expense = ExpenseCoralDark,
@@ -59,7 +63,7 @@ private val DarkSemanticColors = FinanceSemanticColors(
 
 val LocalFinanceColors = staticCompositionLocalOf { LightSemanticColors }
 
-private val LightColorScheme = lightColorScheme(
+internal val LightColorScheme = lightColorScheme(
     primary = EmeraldPrimary,
     onPrimary = Color.White,
     primaryContainer = EmeraldPrimaryContainer,
@@ -94,7 +98,7 @@ private val LightColorScheme = lightColorScheme(
     inversePrimary = Color(0xFFA5D0B9)
 )
 
-private val DarkColorScheme = darkColorScheme(
+internal val DarkColorScheme = darkColorScheme(
     primary = MintPrimaryDark,
     onPrimary = OnMintPrimaryDark,
     primaryContainer = MintPrimaryContainerDark,
@@ -142,12 +146,34 @@ object CaudalThemeExtras {
         get() = LocalFinanceColors.current
 }
 
+/**
+ * Caudal editorial theme.
+ *
+ * ADR (Fase 1 / Tarea 1.1) — Dynamic Color policy:
+ * - `dynamicColor = true` switches the scheme to Material You wallpaper colors on
+ *   Android 12+ (`dynamicDark/LightColorScheme`). This satisfies the "Dynamic Color
+ *   funcional en Android 12+" acceptance criterion.
+ * - The DEFAULT is brand-first (`false`): the editorial forest/ivory identity is
+ *   Caudal's differentiator and must be what beta reviewers see. Users can opt in
+ *   from Ajustes → Apariencia.
+ * - The semantic FINANCE colors (income/expense/warning/transfer) are NEVER derived
+ *   from the wallpaper: they encode financial meaning and keep WCAG-validated
+ *   contrast regardless of the active scheme.
+ */
 @Composable
 fun CaudalTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            val context = LocalContext.current
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
     val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
     val view = LocalView.current
     if (!view.isInEditMode) {

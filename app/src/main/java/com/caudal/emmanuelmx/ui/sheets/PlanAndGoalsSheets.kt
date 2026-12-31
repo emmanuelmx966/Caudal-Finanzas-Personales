@@ -1,5 +1,6 @@
 package com.caudal.emmanuelmx.ui.sheets
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -55,6 +56,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +66,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.caudal.emmanuelmx.R
 import com.caudal.emmanuelmx.data.Account
@@ -89,6 +92,7 @@ import com.caudal.emmanuelmx.notifications.NotificationPreferences
 import com.caudal.emmanuelmx.data.UserProfile
 import com.caudal.emmanuelmx.ui.components.DeleteConfirmDialog
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
+import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -770,6 +774,10 @@ fun ProfileSettingsSheet(
     onOpenPinSetup: () -> Unit,
     onUpdateAutoLockMinutes: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit = {},
+    /** F3.5: read-only mode toggle — the caller persists it AFTER PIN re-auth. */
+    onToggleReadOnly: (Boolean) -> Unit = {},
+    verifyCurrentPin: (suspend (String) -> Boolean)? = null,
     onOpenCustomCategories: () -> Unit,
     onExportCsv: () -> Unit,
     onExportPdf: () -> Unit,
@@ -800,6 +808,83 @@ fun ProfileSettingsSheet(
     var confirmWipeStep1 by remember { mutableStateOf(false) }
     var confirmWipeStep2 by remember { mutableStateOf(false) }
     var wipeConfirmationText by remember { mutableStateOf("") }
+    // F3.5 — read-only mode: PIN re-auth gate before flipping the device-wide lock.
+    var showReadOnlyPinDialog by remember { mutableStateOf(false) }
+    var pendingReadOnlyValue by remember { mutableStateOf(false) }
+    var readOnlyPinInput by remember { mutableStateOf("") }
+    var readOnlyPinError by remember { mutableStateOf<String?>(null) }
+    var readOnlyVerifying by remember { mutableStateOf(false) }
+    val readOnlyScope = rememberCoroutineScope()
+
+    fun requestReadOnlyToggle(enabled: Boolean) {
+        if (securitySettings.hasPin && verifyCurrentPin != null) {
+            pendingReadOnlyValue = enabled
+            readOnlyPinInput = ""
+            readOnlyPinError = null
+            showReadOnlyPinDialog = true
+        } else {
+            onToggleReadOnly(enabled)
+        }
+    }
+
+    if (showReadOnlyPinDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!readOnlyVerifying) showReadOnlyPinDialog = false },
+            title = { Text(if (pendingReadOnlyValue) "Activar modo solo lectura" else "Desactivar modo solo lectura") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (pendingReadOnlyValue) {
+                            "Se desactivarán todas las acciones de edición en este dispositivo. Podrás seguir consultando tus finanzas."
+                        } else {
+                            "Se volverán a habilitar las acciones de edición en este dispositivo."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = readOnlyPinInput,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all(Char::isDigit)) {
+                                readOnlyPinInput = it
+                                readOnlyPinError = null
+                            }
+                        },
+                        label = { Text("PIN actual (autoriza el cambio)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        isError = readOnlyPinError != null,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("readonly_pin_input")
+                    )
+                    readOnlyPinError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !readOnlyVerifying && readOnlyPinInput.length == 4,
+                    onClick = {
+                        readOnlyVerifying = true
+                        readOnlyScope.launch {
+                            val ok = verifyCurrentPin?.invoke(readOnlyPinInput) ?: true
+                            if (ok) {
+                                onToggleReadOnly(pendingReadOnlyValue)
+                                showReadOnlyPinDialog = false
+                            } else {
+                                readOnlyPinError = "PIN incorrecto."
+                            }
+                            readOnlyVerifying = false
+                        }
+                    },
+                    modifier = Modifier.testTag("readonly_pin_confirm")
+                ) { Text(if (readOnlyVerifying) "Verificando…" else "Confirmar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (!readOnlyVerifying) showReadOnlyPinDialog = false }) { Text("Cancelar") }
+            }
+        )
+    }
 
     if (confirmWipeStep1) {
         AlertDialog(
@@ -899,6 +984,24 @@ fun ProfileSettingsSheet(
                     selectedIndex = modes.indexOf(ThemeMode.fromRaw(profile.themeMode)),
                     onSelect = { onUpdateTheme(modes[it]) }
                 )
+                // Fase 1 / Tarea 1.1: Material You (Android 12+). Brand-first default.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Color del sistema (Material You)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Usa los colores de tu fondo de pantalla", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = securitySettings.dynamicColorEnabled,
+                            onCheckedChange = onToggleDynamicColor,
+                            modifier = Modifier.testTag("toggle_dynamic_color")
+                        )
+                    }
+                }
                 Text("Tamaño de texto", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("SMALL" to "Pequeño", "MEDIUM" to "Normal", "LARGE" to "Grande").forEach { (key, label) ->
@@ -1045,6 +1148,24 @@ fun ProfileSettingsSheet(
                     }
                     Switch(checked = securitySettings.flagSecureEnabled, onCheckedChange = onToggleFlagSecure, modifier = Modifier.testTag("toggle_flag_secure"))
                 }
+
+                // F3.5 — Read-only mode: share the app without edit risk.
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Modo solo lectura", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (securitySettings.readOnlyEnabled) "Activo: solo se pueden consultar los datos (requiere PIN para desactivar)"
+                            else "Comparte la app sin riesgo de que editen tus finanzas",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = securitySettings.readOnlyEnabled,
+                        onCheckedChange = { requestReadOnlyToggle(it) },
+                        modifier = Modifier.testTag("toggle_read_only")
+                    )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1094,6 +1215,9 @@ fun ProfileSettingsSheet(
                         },
                         Triple("Resumen de día seguro sin gastos", notificationPrefs.safeDayReminder, "toggle_notif_safe_day") to { v: Boolean ->
                             onUpdateNotificationPrefs(notificationPrefs.copy(safeDayReminder = v))
+                        },
+                        Triple("Resumen semanal (domingos)", notificationPrefs.weeklySummary, "toggle_notif_weekly") to { v: Boolean ->
+                            onUpdateNotificationPrefs(notificationPrefs.copy(weeklySummary = v))
                         }
                     )
                     toggles.forEach { (meta, onChange) ->

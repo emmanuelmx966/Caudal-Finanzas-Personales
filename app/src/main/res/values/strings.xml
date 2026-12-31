@@ -186,6 +186,7 @@
     <string name="notif_channel_budgets">Alertas de presupuesto</string>
     <string name="notif_channel_goals">Metas de ahorro</string>
     <string name="notif_channel_safe_day">Día seguro sin gastos</string>
+    <string name="notif_channel_weekly">Resumen semanal (domingos)</string>
 
     <!-- Fase 3: Multi-moneda, Drive cifrado e importación bancaria -->
     <string name="action_refresh_fx">Actualizar tipos de cambio</string>

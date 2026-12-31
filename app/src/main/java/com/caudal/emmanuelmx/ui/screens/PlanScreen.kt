@@ -53,7 +53,8 @@ import com.caudal.emmanuelmx.ui.components.AnimatedLinearMeter
 import com.caudal.emmanuelmx.ui.components.CategoryBadge
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
 import com.caudal.emmanuelmx.ui.components.EditorialCard
-import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
+import com.caudal.emmanuelmx.ui.components.CaudalEmptyState
+import com.caudal.emmanuelmx.ui.theme.CaudalIllustration
 import com.caudal.emmanuelmx.ui.components.MonthSelectorBar
 import com.caudal.emmanuelmx.ui.components.SectionHeader
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
@@ -226,11 +227,13 @@ fun PlanScreen(
             if (data.monthBudgets.isEmpty()) {
                 item {
                     EditorialCard {
-                        EmptyStatePanel(
+                        CaudalEmptyState(
+                            illustration = CaudalIllustration.EMPTY_BUDGETS,
                             title = "Sin presupuestos para este mes",
                             message = "Define sobres mensuales por categoría con rollover automático y alertas de color (<70%, 70–90%, >90%).",
                             actionLabel = "Crear presupuesto",
-                            onAction = onAddBudget
+                            onAction = onAddBudget,
+                            testTag = "budgets_empty_state"
                         )
                     }
                 }
@@ -287,11 +290,13 @@ fun PlanScreen(
             if (data.recurringBills.isEmpty()) {
                 item {
                     EditorialCard {
-                        EmptyStatePanel(
+                        CaudalEmptyState(
+                            illustration = CaudalIllustration.EMPTY_TRANSACTIONS,
                             title = "Sin movimientos recurrentes",
                             message = "Controla suscripciones, renta, servicios o salario y regístralos en un solo toque.",
                             actionLabel = "Agregar recurrente",
-                            onAction = onAddRecurring
+                            onAction = onAddRecurring,
+                            testTag = "recurring_empty_state"
                         )
                     }
                 }

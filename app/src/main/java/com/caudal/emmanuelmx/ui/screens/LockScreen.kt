@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.caudal.emmanuelmx.R
+import kotlinx.coroutines.launch
 import com.caudal.emmanuelmx.ui.components.caudalPressScale
 import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
 import com.caudal.emmanuelmx.ui.components.rememberReducedMotionEnabled
@@ -67,7 +70,7 @@ fun LockScreen(
     biometricEnabled: Boolean,
     hasPin: Boolean,
     pinLockoutRemainingMillis: Long = 0L,
-    onVerifyPin: (String) -> Boolean,
+    onVerifyPin: suspend (String) -> Boolean,
     onUnlocked: () -> Unit,
     onSignOutFallback: () -> Unit
 ) {
@@ -75,8 +78,14 @@ fun LockScreen(
     val haptics = rememberCaudalHaptics()
     val reducedMotion = rememberReducedMotionEnabled()
     val invalidPinMsg = stringResource(R.string.lock_pin_error)
+    val scope = rememberCoroutineScope()
     var enteredPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    // Task 0.4 (PIN lag fix): the PBKDF2 verification (310k iterations) now runs
+    // in a coroutine on Dispatchers.Default instead of blocking the main thread.
+    // The keypad stays responsive (<16ms per digit) and a progress affordance is
+    // shown while verification is in flight.
+    var isVerifying by remember { mutableStateOf(false) }
 
     /**
      * Biometric capability: Class 3 (BIOMETRIC_STRONG) is required for financial
@@ -270,7 +279,7 @@ fun LockScreen(
                                                 modifier = Modifier
                                                     .size(68.dp)
                                                     .clip(CircleShape)
-                                                    .clickable(enabled = canUseBiometric) {
+                                                    .clickable(enabled = canUseBiometric && !isVerifying) {
                                                         haptics.tap()
                                                         launchBiometric()
                                                     }
@@ -292,7 +301,7 @@ fun LockScreen(
                                                 modifier = Modifier
                                                     .size(68.dp)
                                                     .clip(CircleShape)
-                                                    .clickable(enabled = enteredPin.isNotEmpty()) {
+                                                    .clickable(enabled = enteredPin.isNotEmpty() && !isVerifying) {
                                                         haptics.tap()
                                                         enteredPin = enteredPin.dropLast(1)
                                                         errorMsg = null
@@ -319,23 +328,32 @@ fun LockScreen(
                                                     )
                                                     .clip(CircleShape)
                                                     .clickable(
-                                                        enabled = keypadEnabled,
+                                                        enabled = keypadEnabled && !isVerifying,
                                                         interactionSource = interactionSource,
                                                         indication = ripple()
                                                     ) {
-                                                        if (enteredPin.length < 4) {
+                                                        if (enteredPin.length < 4 && !isVerifying) {
                                                             haptics.tap()
                                                             errorMsg = null
                                                             val next = enteredPin + key
                                                             enteredPin = next
                                                             if (next.length == 4) {
-                                                                if (onVerifyPin(next)) {
-                                                                    haptics.confirm()
-                                                                    onUnlocked()
-                                                                } else {
-                                                                    haptics.reject()
-                                                                    errorMsg = invalidPinMsg
-                                                                    enteredPin = ""
+                                                                // Async verification: PBKDF2 runs on
+                                                                // Dispatchers.Default inside the
+                                                                // suspend callback; the UI thread
+                                                                // stays free to animate at 60fps.
+                                                                isVerifying = true
+                                                                scope.launch {
+                                                                    val success = onVerifyPin(next)
+                                                                    if (success) {
+                                                                        haptics.confirm()
+                                                                        onUnlocked()
+                                                                    } else {
+                                                                        haptics.reject()
+                                                                        errorMsg = invalidPinMsg
+                                                                        enteredPin = ""
+                                                                    }
+                                                                    isVerifying = false
                                                                 }
                                                             }
                                                         }
@@ -357,6 +375,17 @@ fun LockScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Verification-in-flight affordance (Task 0.4): replaces the
+                    // frozen frame the synchronous PBKDF2 call used to produce.
+                    if (isVerifying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .testTag("lock_verifying_indicator"),
+                            strokeWidth = 3.dp
+                        )
                     }
                 } else {
                     errorMsg?.let { msg ->

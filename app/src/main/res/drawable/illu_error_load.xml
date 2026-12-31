@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fase 1 / Tarea 1.3: load error — interrupted bolt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp" android:height="120dp"
+    android:viewportWidth="120" android:viewportHeight="120">
+    <path android:fillColor="#F4F3F1"
+        android:pathData="M60,8 C92,8 112,28 112,60 C112,92 92,112 60,112 C28,112 8,92 8,60 C8,28 28,8 60,8 Z"/>
+    <!-- broken cable path -->
+    <path android:fillColor="#FFFFFF" android:strokeColor="#2C694E" android:strokeWidth="6"
+        android:pathData="M22,84 C22,64 40,64 50,58 C60,52 60,40 74,36"/>
+    <!-- connector ends -->
+    <path android:fillColor="#012D1D" android:pathData="M16,80 h12 v10 h-12 Z"/>
+    <path android:fillColor="#012D1D" android:pathData="M74,30 l10,4 -4,10 -10,-4 Z"/>
+    <!-- warning diamond -->
+    <path android:fillColor="#B45309"
+        android:pathData="M60,48 L80,68 L60,88 L40,68 Z"/>
+    <path android:fillColor="#FAF9F6"
+        android:pathData="M58,58 h4 v10 h-4 Z M58,70 h4 v4 h-4 Z"/>
+</vector>

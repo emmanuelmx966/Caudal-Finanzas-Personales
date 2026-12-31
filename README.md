@@ -21,6 +21,27 @@ Aplicación Android nativa para registrar y comprender las finanzas personales d
 
 ## Características
 
+### Sistema de diseño (Fase 1)
+- **Tokens de diseño** (`ui/theme/CaudalTokens.kt`): espaciado en rejilla de 4pt, radios, elevación editorial y tokens de motion (≤280ms, curva propia, stagger) — una sola fuente de verdad para los primitivos no-cromáticos.
+- **Biblioteca de componentes** (`ui/components/CaudalComponents.kt`): `CaudalButton` (4 variantes + loading), `CaudalTextField`, `CaudalCard`, `CaudalChip`, `CaudalDialog`, `CaudalSnackbar` (4 intents), `CaudalTopBar`, `CaudalBottomSheet` y `CaudalEmptyState`. Todos accesibles (≥48dp, TalkBack), animados con `reduceMotion` y documentados con `@Preview`.
+- **Ilustraciones vectoriales**: 11 empty states editoriales (1–2KB c/u) con la paleta forest/ivory/terracota.
+- **Dark mode nativo** (no inversión) + **Dynamic Color de Material You** en Android 12+ (Ajustes → Apariencia; desactivado por defecto para preservar la identidad editorial).
+- **WCAG 2.1 AA validado por tests**: los 39 pares de contraste texto/fondo se verifican programáticamente en CI (`CaudalThemeContrastTest`).
+
+### Modo solo lectura (F3.5)
+- Candado por dispositivo en Ajustes → Seguridad y privacidad (requiere PIN para activar/desactivar): bloquea las 27 operaciones de escritura en la capa de repositorio — pareja o hijos pueden consultar sin riesgo de editar.
+- Indicador persistente en todas las pantallas y botones de creación ocultos mientras está activo; la cola offline cifrada conserva los cambios pendientes hasta desactivarlo.
+
+### Notificaciones inteligentes
+- Recordatorio de deudas 24h antes del vencimiento, facturas recurrentes por vencer, alertas de presupuesto al 80% y 100%, metas próximas a vencer, día seguro sin gastos y **resumen semanal los domingos** (una vez por semana, con dedup por semana ISO).
+- Privacidad: contenido oculto en pantalla de bloqueo; montos enmascarados si activas ocultar saldos o FLAG_SECURE. Toggles por categoría en Ajustes.
+
+### Funcionamiento sin conexión (offline-first)
+- Lecturas 100% locales desde Room: saldos, historial, presupuestos, metas, deudas y recurrentes se consultan sin internet y se muestran al instante.
+- Registrar, editar, eliminar (con papelera), restaurar y archivar movimientos sin conexión; todo se sincroniza automáticamente al reconectarse.
+- Saldos optimistas mientras hay operaciones pendientes y banner de estado de conexión con contador de sincronización.
+- Cola de sincronización cifrada en reposo (AES-256-GCM + Keystore) y reproducción idempotente con claves deterministas.
+
 ### Gestión financiera
 - Cuentas de efectivo, bancarias, ahorro, tarjetas de crédito e inversión.
 - Registro de ingresos, gastos y transferencias entre cuentas.
@@ -70,10 +91,12 @@ Las versiones declaradas de plugins y librerías se centralizan en `gradle/libs.
 El proyecto está organizado en una aplicación Android de un solo módulo Gradle (`:app`) con separación por responsabilidades:
 
 - **Presentación:** pantallas Compose, componentes reutilizables, hojas modales y tema visual.
-- **Estado de aplicación:** `FinanceViewModel` expone el estado del panel mediante `StateFlow`, recoge flujos de Firestore y coordina acciones de usuario.
-- **Datos:** `FinanceRepository` agrupa lecturas y escrituras en Firestore, valida entradas y aplica actualizaciones por lotes.
+- **Estado de aplicación:** `FinanceSessionState` (sesión compartida) y ViewModels por pantalla exponen el estado mediante `StateFlow` y coordinan acciones de usuario.
+- **Caché offline-first (`data/local`):** base de datos **Room** que actúa como fuente local de verdad. Todas las lecturas se sirven desde Room (instantáneas, 100% funcionales sin conexión) y un espejo en background las mantiene sincronizadas con Firestore.
+- **Datos remotos:** `FinanceRepository` agrupa lecturas y escrituras en Firestore, valida entradas y aplica actualizaciones por lotes. `CachedFinanceRepository` implementa los mismos contratos: lee de Room y delega las escrituras al repositorio remoto sin alterar ninguna garantía de la auditoría v2.1.0.
+- **Cola de sincronización offline:** `OfflineSyncQueue` persiste operaciones de movimientos (crear, editar, eliminar, restaurar, archivar) cifradas con AES-256-GCM vía Keystore, con resolución último-escritura-gana y reproducción idempotente al reconectarse.
 - **Modelos y cálculos:** modelos financieros, catálogos, agregados patrimoniales y lógica de presupuestos/deudas.
-- **Seguridad local:** preferencias de bloqueo, PIN, biometría y protección visual.
+- **Seguridad local:** preferencias de bloqueo, PIN (PBKDF2 310k iteraciones en segundo plano), biometría y protección visual.
 - **Servicios Firebase:** autenticación y reglas de acceso a Firestore.
 
 ### Flujo simplificado
@@ -82,10 +105,14 @@ El proyecto está organizado en una aplicación Android de un solo módulo Gradl
 Pantallas Jetpack Compose
           |
           v
-     FinanceViewModel
+  ViewModels + FinanceSessionState
           |
           v
-    FinanceRepository
+  CachedFinanceRepository  ──lecturas──>  Room (fuente local de verdad)
+          |                                     ^
+          |──espejo Firestore → Room────────────┘
+          v
+    FinanceRepository (escrituras, lotes atómicos)
           |
           v
  Firebase Authentication ---- Cloud Firestore
@@ -93,6 +120,8 @@ Pantallas Jetpack Compose
                                   v
                           firestore.rules
 ```
+
+Operaciones sin conexión: los movimientos se guardan primero en la cola cifrada y se proyectan de forma optimista en Room (incluidos saldos ajustados). Al recuperar la conexión, la cola se reproduce en orden FIFO contra Firestore con detección de reintentos idempotente.
 
 El repositorio usa rutas por usuario con el patrón `/users/{uid}/...`. Las operaciones de escritura relacionadas —por ejemplo, movimiento y saldo de cuenta— utilizan lotes de escritura de Firestore para que el lote se confirme o falle como una unidad.
 
@@ -247,20 +276,17 @@ Trata cualquier archivo exportado como información financiera sensible. Compár
 
 ## Limitaciones conocidas y prioridades
 
-La lectura estática del código identificó asuntos que conviene resolver antes de considerar Caudal listo para producción:
+> Los items 1, 2, 9 y 10 de la auditoría original (PIN con SHA-256, almacenamiento sin cifrar, backups Android, minificación desactivada) fueron corregidos en v2.1.0; el detalle está en `CHANGELOG.md`.
 
-1. **Protección del PIN local:** se usa SHA-256 con un prefijo fijo y un PIN de cuatro dígitos. No es una función de derivación de contraseñas resistente a ataques offline. Debe reemplazarse por una derivación con sal aleatoria y factor de coste apropiado, o delegar el desbloqueo exclusivamente a mecanismos seguros del sistema operativo.
-2. **Almacenamiento local de seguridad:** las preferencias se guardan con DataStore Preferences sin cifrado explícito en esta implementación. Definir una política para secretos y material sensible usando Android Keystore y almacenamiento cifrado.
-3. **Integridad financiera en Firestore:** las reglas permiten al propietario modificar campos monetarios válidos como saldos, acumulados y límites. La validación de forma/rango no demuestra que el movimiento sea legítimo. Evaluar operaciones financieras críticas en una capa confiable de servidor y limitar las mutaciones directas del cliente.
-4. **Concurrencia e idempotencia:** abonos de deuda, aportes a metas y pagos recurrentes necesitan operaciones transaccionales basadas en el estado persistido y claves de idempotencia para impedir dobles contabilizaciones y actualizaciones perdidas.
-5. **Eliminación de datos:** la operación denominada eliminación total borra las subcolecciones financieras, pero no elimina el documento `users/{uid}`. Revisar también la confirmación, reintentos y tratamiento de fallos parciales.
-6. **Eliminación de cuentas:** impedir borrar una cuenta con movimientos o asociaciones activas, o definir una política explícita de migración/archivo.
-7. **Respaldo restaurable:** ampliar el formato JSON para incluir el conjunto completo de datos y crear una importación/validación de restauración con control de versión y reconciliación de referencias.
-8. **Importación CSV:** rechazar fechas inválidas en lugar de sustituirlas por la fecha actual; fortalecer el parser y la política de detección de duplicados.
-9. **Backups Android:** revisar `allowBackup`, `backup_rules.xml` y `data_extraction_rules.xml` para excluir o controlar expresamente los datos locales sensibles.
-10. **Release:** activar y probar minificación/obfuscación, revisar reglas R8 y documentar la firma reproducible de artefactos.
-11. **Configuración Firebase:** separar identificadores por entorno en vez de acoplar el código de la aplicación a una única base de datos.
-12. **Pruebas reproducibles:** declarar dependencias Node, scripts y versiones; añadir pruebas del repositorio, operaciones concurrentes, reintentos, importación/exportación y autenticación.
+1. **Integridad financiera en Firestore:** las reglas permiten al propietario modificar campos monetarios válidos como saldos, acumulados y límites. La validación de forma/rango no demuestra que el movimiento sea legítimo. Evaluar operaciones financieras críticas en una capa confiable de servidor y limitar las mutaciones directas del cliente.
+2. **Eliminación de datos:** la eliminación total borra las subcolecciones financieras, pero no el documento `users/{uid}`. Revisar confirmación, reintentos y tratamiento de fallos parciales.
+3. **Eliminación de cuentas:** impedir borrar una cuenta con movimientos o asociaciones activas, o definir una política explícita de migración/archivo.
+4. **Respaldo restaurable:** ampliar el formato JSON al conjunto completo de datos con validación de restauración y reconciliación de referencias.
+5. **Importación CSV:** rechazar fechas inválidas en lugar de sustituirlas por la fecha actual; fortalecer el parser y la política de detección de duplicados.
+6. **Configuración Firebase:** separar identificadores por entorno en vez de acoplar el código a una única base de datos.
+7. **Offline — mutaciones no transaccionales:** crear/editar/eliminar **movimientos** funciona sin conexión (Fase 0), pero editar cuentas, presupuestos, metas, deudas y recurrentes sin conexión aún requiere conectividad (planeado para la siguiente fase).
+8. **Offline — primer arranque en frío:** con caché Room vacía (instalación nueva o datos borrados) el panel muestra un estado vacío breve hasta que llega el primer espejo de Firestore.
+9. **Offline — ventana transitoria de saldos:** tras sincronizar una operación, el saldo local puede tardar milisegundos en reflejar el saldo autoritativo hasta que llega el evento del espejo de cuentas; converge automáticamente.
 
 Esta lista es una revisión estática de los archivos inspeccionados, no un informe de penetración ni una ejecución dinámica de la aplicación.
 
@@ -296,6 +322,18 @@ Esta lista es una revisión estática de los archivos inspeccionados, no un info
 Caudal se encuentra en desarrollo activo. Antes de proponer cambios que afecten importes, saldos, deuda o patrimonio, deben acompañarse de pruebas que verifiquen tanto el resultado correcto como los escenarios de concurrencia, reintentos, datos inválidos y aislamiento entre usuarios.
 
 Las contribuciones deben mantener la privacidad y la integridad de los datos financieros como requisitos centrales.
+
+### Documentación del proyecto
+
+| Documento | Contenido |
+|---|---|
+| [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Capas, flujo UDF, ADR-001…008 y modelo de amenazas |
+| [docs/API.md](docs/API.md) | Contratos de repositorios, casos de uso, cola offline y diagramas de secuencia |
+| [docs/ACCESIBILIDAD.md](docs/ACCESIBILIDAD.md) | Auditoría WCAG 2.1 AA (contraste, targets, TalkBack, reduce-motion) |
+| [docs/TEST_LAB.md](docs/TEST_LAB.md) | Suite de instrumentación, matriz Firebase Test Lab y matriz manual |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Entorno, convenciones, reglas de integración y seguridad |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Código de conducta (Contributor Covenant 2.1) |
+| [CHANGELOG.md](CHANGELOG.md) | Historial de versiones (Keep a Changelog) |
 
 ## Changelog de seguridad — v2.1.0 (auditoría y endurecimiento)
 

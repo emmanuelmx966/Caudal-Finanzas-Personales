@@ -54,18 +54,31 @@ sealed interface FeedbackEvent {
     data class GoalCompleted(val goalName: String) : FeedbackEvent
 }
 
-fun DashboardSnapshot.toUiData(fxSnapshot: FxRatesSnapshot = FxRatesSnapshot()): FinanceDashboardData = FinanceDashboardData(
-    profile = profile,
-    accounts = accounts,
-    transactions = transactions,
-    budgets = budgets,
-    goals = goals,
-    debts = debts,
-    recurringBills = recurringBills,
-    customCategories = customCategories,
-    selectedMonthKey = selectedMonthKey,
-    fxSnapshot = fxSnapshot
-)
+/**
+ * Builds the UI dashboard model. Task 0.2: the heavy derived values (safe-to-spend,
+ * consolidated net worth) are computed HERE so that, when this mapper runs inside a
+ * flow collected with `flowOn(Dispatchers.Default)` (see FinanceSessionState), they
+ * are calculated off the main thread exactly once per data change instead of being
+ * recomputed on every recomposition.
+ */
+fun DashboardSnapshot.toUiData(fxSnapshot: FxRatesSnapshot = FxRatesSnapshot()): FinanceDashboardData {
+    val base = FinanceDashboardData(
+        profile = profile,
+        accounts = accounts,
+        transactions = transactions,
+        budgets = budgets,
+        goals = goals,
+        debts = debts,
+        recurringBills = recurringBills,
+        customCategories = customCategories,
+        selectedMonthKey = selectedMonthKey,
+        fxSnapshot = fxSnapshot
+    )
+    return base.copy(
+        precomputedSafeToSpendCents = base.safeToSpendTodayCents(),
+        precomputedNetWorth = base.consolidatedNetWorth
+    )
+}
 
 data class FinanceDashboardData(
     val profile: UserProfile,
@@ -77,7 +90,14 @@ data class FinanceDashboardData(
     val recurringBills: List<RecurringBill>,
     val customCategories: List<CustomCategory>,
     val selectedMonthKey: String,
-    val fxSnapshot: FxRatesSnapshot = FxRatesSnapshot()
+    val fxSnapshot: FxRatesSnapshot = FxRatesSnapshot(),
+    /**
+     * Task 0.2: values precomputed once in [toUiData] (off the main thread).
+     * `-1` / `null` mean "not precomputed" and trigger the legacy on-demand
+     * computation, so hand-built instances (tests, previews) keep working.
+     */
+    val precomputedSafeToSpendCents: Long = -1L,
+    val precomputedNetWorth: ConsolidatedNetWorth? = null
 ) {
     val currencySymbol: String get() = profile.currencySymbol.ifBlank { "$" }
     val hideBalances: Boolean get() = profile.hideBalances
@@ -102,14 +122,13 @@ data class FinanceDashboardData(
     val allAvailableTags: List<String>
         get() = activeTransactions.flatMap { it.tags }.distinct().sorted()
 
-    val consolidatedNetWorth: ConsolidatedNetWorth by lazy {
-        CurrencyConversionEngine.computeConsolidatedNetWorth(
+    val consolidatedNetWorth: ConsolidatedNetWorth
+        get() = precomputedNetWorth ?: CurrencyConversionEngine.computeConsolidatedNetWorth(
             accounts = accounts,
             debts = debts,
             baseCurrency = profile.currencyCode,
             usdRates = fxSnapshot.usdRates
         )
-    }
     val hasMixedCurrencies: Boolean
         get() = activeAccounts.any { it.effectiveCurrencyCode(profile.currencyCode) != profile.currencyCode }
     val totalAssetsCents: Long get() = consolidatedNetWorth.assetsCents
@@ -171,6 +190,12 @@ data class FinanceDashboardData(
     }
 
     fun safeToSpendTodayCents(accountId: String? = null, nowMillis: Long = System.currentTimeMillis()): Long {
+        // Task 0.2: the combined-balance value is precomputed off the main thread
+        // in toUiData(); per-account values fall through to on-demand computation
+        // (bounded by the account list, not by the full transaction history).
+        if (accountId == null && precomputedSafeToSpendCents >= 0L) {
+            return precomputedSafeToSpendCents
+        }
         val endOfDay = Calendar.getInstance().apply {
             timeInMillis = nowMillis
             set(Calendar.HOUR_OF_DAY, 23)
@@ -194,13 +219,22 @@ data class FinanceDashboardData(
         )
     }
 
+    /**
+     * Task 0.2: memoized per month key so the Cash-Flow Calendar stops recomputing
+     * the full-month projection on every recomposition (previously every scroll
+     * frame re-ran this over the entire transaction history).
+     */
+    private val cashFlowMemo = java.util.concurrent.ConcurrentHashMap<String, Map<Int, DayCashFlowProjection>>()
+
     fun projectedCashFlowForMonth(monthKey: String = selectedMonthKey): Map<Int, DayCashFlowProjection> =
-        FinanceCalculations.computeMonthCashFlowProjections(
-            monthKey = monthKey,
-            currentLiquidityCents = liquidBalanceCents,
-            transactions = activeTransactions,
-            recurringBills = recurringBills
-        )
+        cashFlowMemo.getOrPut(monthKey) {
+            FinanceCalculations.computeMonthCashFlowProjections(
+                monthKey = monthKey,
+                currentLiquidityCents = liquidBalanceCents,
+                transactions = activeTransactions,
+                recurringBills = recurringBills
+            )
+        }
 
     fun upcomingSevenDaysRecurring(nowMillis: Long = System.currentTimeMillis()): List<Pair<Long, RecurringBill>> {
         val end = nowMillis + 7L * 24L * 60L * 60L * 1000L

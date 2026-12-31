@@ -5,7 +5,6 @@ import androidx.credentials.CredentialManager
 import com.caudal.emmanuelmx.R
 import com.caudal.emmanuelmx.data.AccountRepository
 import com.caudal.emmanuelmx.data.BudgetRepository
-import com.caudal.emmanuelmx.data.FinanceRepository
 import com.caudal.emmanuelmx.data.PlanningRepository
 import com.caudal.emmanuelmx.data.ProfileRepository
 import com.caudal.emmanuelmx.data.SecurityPreferences
@@ -84,6 +83,20 @@ object InfrastructureModule {
 
     @Provides
     @Singleton
+    fun provideCaudalDatabase(
+        @ApplicationContext context: Context
+    ): com.caudal.emmanuelmx.data.local.CaudalDatabase =
+        com.caudal.emmanuelmx.data.local.CaudalDatabase.build(context)
+
+    @Provides
+    @Singleton
+    fun provideLocalFinanceCache(
+        db: com.caudal.emmanuelmx.data.local.CaudalDatabase
+    ): com.caudal.emmanuelmx.data.local.LocalFinanceCache =
+        com.caudal.emmanuelmx.data.local.LocalFinanceCache(db)
+
+    @Provides
+    @Singleton
     fun provideGoogleDriveBackupService(
         @ApplicationContext context: Context
     ): com.caudal.emmanuelmx.data.GoogleDriveBackupService =
@@ -92,6 +105,10 @@ object InfrastructureModule {
 
 /**
  * Segregated domain repository binding module enforcing Dependency Inversion (DIP).
+ *
+ * Fase 0 / Tarea 0.1: the five contracts now bind to the offline-first decorator
+ * (CachedFinanceRepository). FinanceRepository remains the hardened remote
+ * implementation it delegates to — no repository contract changed.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -99,21 +116,21 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
-    abstract fun bindProfileRepository(impl: FinanceRepository): ProfileRepository
+    abstract fun bindProfileRepository(impl: com.caudal.emmanuelmx.data.CachedFinanceRepository): ProfileRepository
 
     @Binds
     @Singleton
-    abstract fun bindAccountRepository(impl: FinanceRepository): AccountRepository
+    abstract fun bindAccountRepository(impl: com.caudal.emmanuelmx.data.CachedFinanceRepository): AccountRepository
 
     @Binds
     @Singleton
-    abstract fun bindTransactionRepository(impl: FinanceRepository): TransactionRepository
+    abstract fun bindTransactionRepository(impl: com.caudal.emmanuelmx.data.CachedFinanceRepository): TransactionRepository
 
     @Binds
     @Singleton
-    abstract fun bindBudgetRepository(impl: FinanceRepository): BudgetRepository
+    abstract fun bindBudgetRepository(impl: com.caudal.emmanuelmx.data.CachedFinanceRepository): BudgetRepository
 
     @Binds
     @Singleton
-    abstract fun bindPlanningRepository(impl: FinanceRepository): PlanningRepository
+    abstract fun bindPlanningRepository(impl: com.caudal.emmanuelmx.data.CachedFinanceRepository): PlanningRepository
 }

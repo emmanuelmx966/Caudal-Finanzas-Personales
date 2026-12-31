@@ -80,6 +80,25 @@ android {
     buildConfig = true
   }
 
+  // Fase 4 / Tarea 4.1 — APK size: ship only the locales the app actually
+  // supports (es base + en + pt). AndroidX/Firebase bundles ship ~85 locales;
+  // this strips every other one from the release artifact.
+  androidResources {
+    localeFilters += listOf("en", "es", "pt")
+  }
+
+  // Fase 4 / Tarea 4.1 — drop stray archive signatures and debug metadata that
+  // R8/packaging would otherwise carry into the APK.
+  packaging {
+    resources {
+      excludes += setOf(
+        "/META-INF/{AL2.0,LGPL2.1}",
+        "/META-INF/DEPENDENCIES",
+        "/META-INF/versions/**"
+      )
+    }
+  }
+
   testOptions { unitTests { isIncludeAndroidResources = true } }
 
   dependenciesInfo {
@@ -92,6 +111,12 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+}
+
+// Room schema export: checked-in schemas enable automatic migrations and act as
+// a migration-contract diff in code review (Fase 0 / Tarea 0.1).
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -124,6 +149,10 @@ dependencies {
   implementation(libs.hilt.android)
   ksp(libs.hilt.android.compiler)
   implementation(libs.androidx.hilt.navigation.compose)
+  // Offline-first local source of truth (Fase 0 / Task 0.1)
+  implementation(libs.androidx.room.runtime)
+  implementation(libs.androidx.room.ktx)
+  ksp(libs.androidx.room.compiler)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.glance.appwidget)
   implementation(libs.androidx.glance.material3)

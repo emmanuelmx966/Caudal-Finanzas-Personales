@@ -135,7 +135,10 @@ class MainActivity : FragmentActivity() {
                     fontScale = baseDensity.fontScale * fontScaleMultiplier
                 )
             ) {
-                CaudalTheme(darkTheme = darkTheme) {
+                CaudalTheme(
+                    darkTheme = darkTheme,
+                    dynamicColor = securitySettings.dynamicColorEnabled
+                ) {
                     AppContent(
                         auth = firebaseAuth,
                         credentialManager = credentialManager,
@@ -235,7 +238,7 @@ private fun AppContent(
             biometricEnabled = securitySettings.biometricEnabled,
             hasPin = securitySettings.hasPin,
             pinLockoutRemainingMillis = securitySettings.pinLockoutRemainingMillis(),
-            onVerifyPin = { raw -> securityPrefs.verifyPin(raw, securitySettings.pinHash) },
+            onVerifyPin = { raw -> securityPrefs.verifyPinAsync(raw, securitySettings.pinHash) },
             onUnlocked = {
                 isLocked = false
                 lastBackgroundAt = 0L
@@ -271,9 +274,11 @@ private fun AppContent(
                 onToggleBiometric = { scope.launch { securityPrefs.setBiometricEnabled(it) } },
                 onSavePin = { scope.launch { securityPrefs.setPin(it) } },
                 onRemovePin = { scope.launch { securityPrefs.setPin("") } },
-                onVerifyCurrentPin = { raw -> securityPrefs.verifyPin(raw, securitySettings.pinHash) },
+                onVerifyCurrentPin = { raw -> securityPrefs.verifyPinAsync(raw, securitySettings.pinHash) },
                 onUpdateAutoLockMinutes = { scope.launch { securityPrefs.setAutoLockMinutes(it) } },
                 onToggleFlagSecure = { scope.launch { securityPrefs.setFlagSecureEnabled(it) } },
+                onToggleDynamicColor = { scope.launch { securityPrefs.setDynamicColorEnabled(it) } },
+                onToggleReadOnly = { scope.launch { securityPrefs.setReadOnlyEnabled(it) } },
                 onUpdateFontScale = { scope.launch { securityPrefs.setFontScaleKey(it) } },
                 onUpdateLanguage = { tag ->
                     scope.launch { securityPrefs.setLanguageTag(tag) }

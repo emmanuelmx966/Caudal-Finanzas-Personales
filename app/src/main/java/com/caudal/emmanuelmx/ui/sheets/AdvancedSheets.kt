@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import com.caudal.emmanuelmx.data.TransactionType
 import com.caudal.emmanuelmx.domain.EncryptedBackupCrypto
 import com.caudal.emmanuelmx.domain.ParsedStatementResult
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -578,7 +580,7 @@ fun CsvImportSheet(
 @Composable
 fun PinSetupDialog(
     hasExistingPin: Boolean,
-    verifyCurrentPin: ((String) -> Boolean)? = null,
+    verifyCurrentPin: (suspend (String) -> Boolean)? = null,
     onDismiss: () -> Unit,
     onSavePin: (String) -> Unit,
     onRemovePin: () -> Unit
@@ -588,6 +590,61 @@ fun PinSetupDialog(
     var currentPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var submitLocked by remember { mutableStateOf(false) }
+    // Task 0.4: PIN re-authentication runs the PBKDF2 verification off the main
+    // thread (suspend callback) so the dialog never freezes while verifying.
+    var isVerifying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun submitNewPin() {
+        when {
+            pin1.length != 4 -> errorMsg = "El PIN debe tener exactamente 4 dígitos."
+            pin1 != pin2 -> errorMsg = "Los PIN no coinciden."
+            hasExistingPin && verifyCurrentPin != null && currentPin.length != 4 ->
+                errorMsg = "Ingresa tu PIN actual (4 dígitos)."
+            else -> {
+                isVerifying = true
+                scope.launch {
+                    val currentOk = if (hasExistingPin && verifyCurrentPin != null) {
+                        verifyCurrentPin(currentPin)
+                    } else {
+                        true
+                    }
+                    if (!currentOk) {
+                        errorMsg = "El PIN actual no es correcto."
+                        isVerifying = false
+                    } else {
+                        submitLocked = true
+                        onSavePin(pin1)
+                        onDismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    fun removePinWithReauth() {
+        if (verifyCurrentPin == null) {
+            submitLocked = true
+            onRemovePin()
+            onDismiss()
+            return
+        }
+        if (currentPin.length != 4) {
+            errorMsg = "Ingresa tu PIN actual para poder eliminarlo."
+            return
+        }
+        isVerifying = true
+        scope.launch {
+            if (!verifyCurrentPin(currentPin)) {
+                errorMsg = "El PIN actual no es correcto; no se eliminó."
+                isVerifying = false
+            } else {
+                submitLocked = true
+                onRemovePin()
+                onDismiss()
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -634,18 +691,23 @@ fun PinSetupDialog(
                 errorMsg?.let { msg ->
                     Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+                if (isVerifying) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(
+                            "Verificando…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (hasExistingPin) {
                     TextButton(
-                        onClick = {
-                            if (verifyCurrentPin != null && !verifyCurrentPin(currentPin)) {
-                                errorMsg = "Ingresa tu PIN actual para poder eliminarlo."
-                            } else {
-                                submitLocked = true
-                                onRemovePin()
-                                onDismiss()
-                            }
-                        },
-                        enabled = !submitLocked
+                        onClick = { removePinWithReauth() },
+                        enabled = !submitLocked && !isVerifying
                     ) {
                         Text("Eliminar PIN", color = MaterialTheme.colorScheme.error)
                     }
@@ -654,27 +716,18 @@ fun PinSetupDialog(
         },
         confirmButton = {
             Button(
-                enabled = !submitLocked,
-                onClick = {
-                    when {
-                        pin1.length != 4 -> errorMsg = "El PIN debe tener exactamente 4 dígitos."
-                        pin1 != pin2 -> errorMsg = "Los PIN no coinciden."
-                        hasExistingPin && verifyCurrentPin != null && !verifyCurrentPin(currentPin) ->
-                            errorMsg = "El PIN actual no es correcto."
-                        else -> {
-                            submitLocked = true
-                            onSavePin(pin1)
-                            onDismiss()
-                        }
-                    }
-                },
+                enabled = !submitLocked && !isVerifying,
+                onClick = { submitNewPin() },
                 modifier = Modifier.testTag("pin_save_btn")
             ) {
                 Text("Guardar PIN")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isVerifying
+            ) { Text("Cancelar") }
         }
     )
 }

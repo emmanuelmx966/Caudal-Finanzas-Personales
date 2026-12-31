@@ -194,14 +194,18 @@ class CaudalUiJourneyTest {
 
         composeRule.onNode(verticalScrollMatcher).performScrollToNode(hasTestTag("transactions_search_input"))
         composeRule.onNodeWithTag("transactions_search_input").performTextInput("Banquete")
+        // Fase 2 / Tarea 2.3: the search field debounces the filter by 300ms —
+        // advance the compose clock past the window before asserting results.
+        composeRule.mainClock.advanceTimeBy(350)
         composeRule.waitForIdle()
         composeRule.onNode(verticalScrollMatcher).performScrollToNode(hasText("Banquete Familiar Outlier", substring = true))
         composeRule.onAllNodesWithText("Banquete Familiar Outlier", substring = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("Desayuno normal", substring = true).assertCountEquals(0)
 
-        // Clear search and test featured unusual expense chip
+        // Clear search and test featured unusual expense chip (clear applies instantly)
         composeRule.onNode(verticalScrollMatcher).performScrollToNode(hasTestTag("transactions_search_input"))
         composeRule.onNodeWithTag("transactions_search_input").performTextReplacement("")
+        composeRule.waitForIdle()
         composeRule.onNode(verticalScrollMatcher).performScrollToNode(hasTestTag("tx_featured_chip"))
         composeRule.onNodeWithTag("tx_featured_chip").performClick()
         composeRule.waitForIdle()

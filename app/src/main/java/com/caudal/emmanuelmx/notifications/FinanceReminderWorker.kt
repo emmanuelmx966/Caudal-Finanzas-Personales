@@ -56,7 +56,12 @@ class FinanceReminderWorker(
             return Result.success()
         }
 
-        val alerts = NotificationStore.evaluateReminders(snapshot, prefs)
+        val alerts = NotificationStore.evaluateReminders(
+            snapshot = snapshot,
+            prefs = prefs,
+            nowMillis = System.currentTimeMillis(),
+            lastWeeklySummaryWeek = runCatching { store.getLastWeeklySummaryWeek() }.getOrNull()
+        )
         val notifier = NotificationManagerCompat.from(applicationContext)
         val openIntent = PendingIntent.getActivity(
             applicationContext,
@@ -94,6 +99,11 @@ class FinanceReminderWorker(
                 .build()
             runCatching { notifier.notify(alert.id, notification) }
         }
+        // Mark the weekly summary as delivered so the 6-hour worker cadence does
+        // not re-post it for the rest of Sunday.
+        if (alerts.any { it.channel == ReminderChannel.WEEKLY }) {
+            runCatching { store.setLastWeeklySummaryWeek(NotificationStore.weekKeyFor(System.currentTimeMillis())) }
+        }
         return Result.success()
     }
 }
@@ -129,6 +139,11 @@ object NotificationHelper {
                 ReminderChannel.SAFE_DAY.channelId,
                 context.getString(R.string.notif_channel_safe_day),
                 NotificationManager.IMPORTANCE_LOW
+            ),
+            NotificationChannel(
+                ReminderChannel.WEEKLY.channelId,
+                context.getString(R.string.notif_channel_weekly),
+                NotificationManager.IMPORTANCE_DEFAULT
             )
         )
         mgr.createNotificationChannels(channels)

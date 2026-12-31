@@ -182,6 +182,7 @@
     <string name="notif_channel_budgets">Budget alerts</string>
     <string name="notif_channel_goals">Savings goals</string>
     <string name="notif_channel_safe_day">Safe no-spend day</string>
+    <string name="notif_channel_weekly">Weekly summary (Sundays)</string>
 
     <!-- Phase 3 -->
     <string name="action_refresh_fx">Refresh exchange rates</string>

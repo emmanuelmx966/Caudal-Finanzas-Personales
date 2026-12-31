@@ -16,6 +16,18 @@ import org.json.JSONObject
 
 private val Context.offlineQueueDataStore: DataStore<Preferences> by preferencesDataStore(name = "caudal_offline_queue")
 
+/**
+ * Kind of transaction mutation captured by the offline queue (Fase 0 / Tarea 0.1:
+ * the queue now supports the full critical CRUD set, not only creates).
+ */
+enum class PendingSyncOperation {
+    SAVE,
+    EDIT,
+    SOFT_DELETE,
+    RESTORE,
+    PERMANENT_DELETE
+}
+
 data class PendingOfflineTransaction(
     val clientRequestId: String,
     val userId: String,
@@ -32,8 +44,22 @@ data class PendingOfflineTransaction(
     val originalCurrencyCode: String? = null,
     val originalAmountCents: Long? = null,
     val exchangeRate: Double? = null,
-    val enqueuedAtMillis: Long = System.currentTimeMillis()
-)
+    val enqueuedAtMillis: Long = System.currentTimeMillis(),
+    /** Which server-side mutation to replay when connectivity returns. */
+    val operation: PendingSyncOperation = PendingSyncOperation.SAVE,
+    /** Target Firestore doc id for EDIT / DELETE / RESTORE ops (null for SAVE). */
+    val existingDocId: String? = null,
+    /**
+     * JSON snapshot of the ORIGINAL document for EDIT / DELETE / RESTORE ops.
+     * The sync engine replays the mutation against this snapshot so the
+     * repository can revert old balance effects exactly as it does online.
+     */
+    val originalJson: String? = null
+) {
+    /** Reconstructs the original document snapshot (null for SAVE ops). */
+    fun toOriginalRecord(): TransactionRecord? =
+        originalJson?.let { OfflineSyncQueue.decodeOriginalRecord(it) }
+}
 
 /**
  * Durable local FIFO queue persisted in Jetpack DataStore for offline-first transaction
@@ -45,6 +71,9 @@ data class PendingOfflineTransaction(
  * non-exportable Android Keystore key before it ever touches the DataStore file.
  * Values written before this hardening (plaintext JSON) are still readable and are
  * transparently re-encrypted on the next write (automatic migration).
+ *
+ * SCHEMA COMPATIBILITY (Fase 0): payloads written by v2.1.0 (create-only queue,
+ * no `operation`/`originalJson` fields) decode transparently as SAVE operations.
  */
 class OfflineSyncQueue(private val context: Context) {
 
@@ -149,6 +178,9 @@ class OfflineSyncQueue(private val context: Context) {
                     .put("originalAmountCents", item.originalAmountCents ?: -1L)
                     .put("exchangeRate", item.exchangeRate ?: -1.0)
                     .put("enqueuedAtMillis", item.enqueuedAtMillis)
+                    .put("operation", item.operation.name)
+                    .put("existingDocId", item.existingDocId ?: JSONObject.NULL)
+                    .put("originalJson", item.originalJson ?: JSONObject.NULL)
                 arr.put(obj)
             }
             return arr.toString()
@@ -170,6 +202,12 @@ class OfflineSyncQueue(private val context: Context) {
                     val origCur = if (obj.isNull("originalCurrencyCode")) null else obj.optString("originalCurrencyCode").takeIf { it.isNotBlank() }
                     val origAmt = obj.optLong("originalAmountCents", -1L).takeIf { it > 0L }
                     val fx = obj.optDouble("exchangeRate", -1.0).takeIf { it.isFinite() && it > 0.0 }
+                    // v2.1.0 payloads (create-only queue) carry none of these fields → SAVE.
+                    val operation = runCatching {
+                        PendingSyncOperation.valueOf(obj.optString("operation", PendingSyncOperation.SAVE.name))
+                    }.getOrDefault(PendingSyncOperation.SAVE)
+                    val existingDocId = if (obj.isNull("existingDocId")) null else obj.optString("existingDocId").takeIf { it.isNotBlank() }
+                    val originalJson = if (obj.isNull("originalJson")) null else obj.optString("originalJson").takeIf { it.isNotBlank() }
                     out.add(
                         PendingOfflineTransaction(
                             clientRequestId = obj.optString("clientRequestId"),
@@ -187,12 +225,64 @@ class OfflineSyncQueue(private val context: Context) {
                             originalCurrencyCode = origCur,
                             originalAmountCents = origAmt,
                             exchangeRate = fx,
-                            enqueuedAtMillis = obj.optLong("enqueuedAtMillis")
+                            enqueuedAtMillis = obj.optLong("enqueuedAtMillis"),
+                            operation = operation,
+                            existingDocId = existingDocId,
+                            originalJson = originalJson
                         )
                     )
                 }
                 out
             }.getOrDefault(emptyList())
         }
+
+        // ── Original-record snapshot codec (for EDIT / DELETE / RESTORE replays) ──
+
+        fun encodeOriginalRecord(tx: TransactionRecord): String = JSONObject()
+            .put("id", tx.id)
+            .put("type", tx.type)
+            .put("amountCents", tx.amountCents)
+            .put("categoryKey", tx.categoryKey)
+            .put("accountId", tx.accountId)
+            .put("toAccountId", tx.toAccountId ?: JSONObject.NULL)
+            .put("note", tx.note)
+            .put("dateMillis", tx.dateMillis)
+            .put("recurringId", tx.recurringId ?: JSONObject.NULL)
+            .put("feeCents", tx.feeCents ?: -1L)
+            .put("subcategory", tx.subcategory ?: JSONObject.NULL)
+            .put("tags", JSONArray().apply { tx.tags.forEach { put(it) } })
+            .put("originalCurrencyCode", tx.originalCurrencyCode ?: JSONObject.NULL)
+            .put("originalAmountCents", tx.originalAmountCents ?: -1L)
+            .put("exchangeRate", tx.exchangeRate ?: -1.0)
+            .put("deleted", tx.deleted)
+            .put("deletedAtMillis", tx.deletedAtMillis ?: -1L)
+            .put("clientRequestId", tx.clientRequestId ?: JSONObject.NULL)
+            .toString()
+
+        fun decodeOriginalRecord(raw: String): TransactionRecord? = runCatching {
+            val obj = JSONObject(raw)
+            val tagsJson = obj.optJSONArray("tags") ?: JSONArray()
+            val tags = List(tagsJson.length()) { tagsJson.optString(it) }.filter { it.isNotEmpty() }
+            TransactionRecord(
+                id = obj.optString("id"),
+                type = obj.optString("type", TransactionType.EXPENSE.name),
+                amountCents = obj.optLong("amountCents"),
+                categoryKey = obj.optString("categoryKey", "FOOD"),
+                accountId = obj.optString("accountId"),
+                toAccountId = if (obj.isNull("toAccountId")) null else obj.optString("toAccountId").takeIf { it.isNotBlank() },
+                note = obj.optString("note", ""),
+                dateMillis = obj.optLong("dateMillis"),
+                recurringId = if (obj.isNull("recurringId")) null else obj.optString("recurringId").takeIf { it.isNotBlank() },
+                feeCents = obj.optLong("feeCents", -1L).takeIf { it >= 0L },
+                subcategory = if (obj.isNull("subcategory")) null else obj.optString("subcategory").takeIf { it.isNotBlank() },
+                tags = tags,
+                originalCurrencyCode = if (obj.isNull("originalCurrencyCode")) null else obj.optString("originalCurrencyCode").takeIf { it.isNotBlank() },
+                originalAmountCents = obj.optLong("originalAmountCents", -1L).takeIf { it > 0L },
+                exchangeRate = obj.optDouble("exchangeRate", -1.0).takeIf { it.isFinite() && it > 0.0 },
+                deleted = obj.optBoolean("deleted", false),
+                deletedAtMillis = obj.optLong("deletedAtMillis", -1L).takeIf { it >= 0L },
+                clientRequestId = if (obj.isNull("clientRequestId")) null else obj.optString("clientRequestId").takeIf { it.isNotBlank() }
+            )
+        }.getOrNull()
     }
 }

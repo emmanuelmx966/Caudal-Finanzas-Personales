@@ -1,6 +1,8 @@
 package com.caudal.emmanuelmx.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,10 +34,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,15 +64,17 @@ import com.caudal.emmanuelmx.domain.TransactionFilterCriteria
 import com.caudal.emmanuelmx.domain.TransactionSearchEngine
 import com.caudal.emmanuelmx.ui.FinanceDashboardData
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
+import com.caudal.emmanuelmx.ui.components.CaudalEmptyState
 import com.caudal.emmanuelmx.ui.components.DeleteConfirmDialog
 import com.caudal.emmanuelmx.ui.components.EditorialCard
-import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
 import com.caudal.emmanuelmx.ui.components.MonthSelectorBar
 import com.caudal.emmanuelmx.ui.components.MonthlyExpenseHeatmap
 import com.caudal.emmanuelmx.ui.components.SegmentedTabRow
 import com.caudal.emmanuelmx.ui.components.TransactionRow
 import com.caudal.emmanuelmx.ui.components.rememberCaudalHaptics
 import com.caudal.emmanuelmx.ui.theme.CaudalThemeExtras
+import com.caudal.emmanuelmx.ui.theme.CaudalIllustration
+import kotlinx.coroutines.delay
 
 private enum class TxSortOrder(val label: String) {
     DATE_DESC("Fecha ↓"),
@@ -75,6 +82,9 @@ private enum class TxSortOrder(val label: String) {
     AMOUNT_ASC("Monto ↑"),
     CATEGORY("Categoría")
 }
+
+/** Debounce window for the search field (Tarea 2.3: instant search). */
+private const val SEARCH_DEBOUNCE_MS = 300L
 
 @Composable
 fun TransactionsScreen(
@@ -87,6 +97,7 @@ fun TransactionsScreen(
     onRestoreTransaction: (TransactionRecord) -> Unit,
     onPermanentDeleteTransaction: (TransactionRecord) -> Unit,
     onOpenProfile: () -> Unit = {},
+    onSoftDeleteTransaction: (TransactionRecord) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -104,16 +115,31 @@ fun TransactionsScreen(
     val semantics = CaudalThemeExtras.colors
     val haptics = rememberCaudalHaptics()
 
+    // Tarea 2.3 — instant search: keystrokes update the field immediately (60fps
+    // typing) but the heavy filter only recomputes when typing pauses for
+    // SEARCH_DEBOUNCE_MS, keeping the <200ms response budget with 1000+ rows.
+    // Clearing the query applies INSTANTLY (no point debouncing an empty filter).
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery == debouncedQuery) return@LaunchedEffect
+        if (searchQuery.isEmpty()) {
+            debouncedQuery = ""
+            return@LaunchedEffect
+        }
+        delay(SEARCH_DEBOUNCE_MS)
+        debouncedQuery = searchQuery
+    }
+
     val unusualIds = remember(data.activeTransactions) {
         TransactionSearchEngine.findUnusualTransactionIds(data.activeTransactions)
     }
 
     val criteria = remember(
-        searchQuery, selectedTypeFilter, selectedAccountFilter,
+        debouncedQuery, selectedTypeFilter, selectedAccountFilter,
         selectedCategoryFilter, selectedTagFilter, minAmountInput, maxAmountInput, featuredOnly
     ) {
         TransactionFilterCriteria(
-            query = searchQuery,
+            query = debouncedQuery,
             type = selectedTypeFilter,
             accountId = selectedAccountFilter,
             categoryKey = selectedCategoryFilter,
@@ -282,10 +308,10 @@ fun TransactionsScreen(
             if (data.trashTransactions.isEmpty()) {
                 item {
                     EditorialCard {
-                        EmptyStatePanel(
+                        CaudalEmptyState(
+                            illustration = CaudalIllustration.EMPTY_TRANSACTIONS,
                             title = "Papelera vacía",
-                            message = "Los movimientos que elimines permanecerán aquí durante 30 días por si deseas restaurarlos.",
-                            showIllustration = false
+                            message = "Los movimientos que elimines permanecerán aquí durante 30 días por si deseas restaurarlos."
                         )
                     }
                 }
@@ -533,7 +559,12 @@ fun TransactionsScreen(
         if (filteredTransactions.isEmpty()) {
             item {
                 EditorialCard {
-                    EmptyStatePanel(
+                    CaudalEmptyState(
+                        illustration = if (criteria.hasAnyFilter) {
+                            CaudalIllustration.EMPTY_SEARCH
+                        } else {
+                            CaudalIllustration.EMPTY_TRANSACTIONS
+                        },
                         title = if (criteria.hasAnyFilter) {
                             "Sin resultados"
                         } else {
@@ -545,33 +576,23 @@ fun TransactionsScreen(
                             "Registra ingresos, gastos o transferencias para llevar un historial preciso."
                         },
                         actionLabel = "Agregar movimiento",
-                        onAction = onAddTransaction
+                        onAction = onAddTransaction,
+                        testTag = "tx_empty_state"
                     )
                 }
             }
         } else if (sortOrder != TxSortOrder.DATE_DESC) {
-            item {
-                EditorialCard {
-                    Column {
-                        filteredTransactions.forEachIndexed { idx, tx ->
-                            if (idx > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 72.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant
-                                )
-                            }
-                            TransactionRow(
-                                tx = tx,
-                                accountName = data.accountById(tx.accountId)?.name ?: "Cuenta",
-                                toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
-                                currencySymbol = data.currencySymbol,
-                                hideBalances = data.hideBalances,
-                                onClick = { onEditTransaction(tx) },
-                                customCategories = data.customCategories
-                            )
-                        }
-                    }
-                }
+            // Tarea 2.3 / Error #4: previously the whole filtered list rendered
+            // inside ONE non-lazy item (scroll jank with 500+ transactions when
+            // sorted by amount/category). Now every transaction is its own lazy
+            // item with a stable key.
+            items(filteredTransactions, key = { it.id }) { tx ->
+                SwipeableTransactionCard(
+                    tx = tx,
+                    data = data,
+                    onEdit = onEditTransaction,
+                    onSoftDelete = onSoftDeleteTransaction
+                )
             }
         } else {
             groupedByDay.forEach { (dayMillis, txs) ->
@@ -614,14 +635,11 @@ fun TransactionsScreen(
                                             color = MaterialTheme.colorScheme.outlineVariant
                                         )
                                     }
-                                    TransactionRow(
+                                    SwipeableTransactionRow(
                                         tx = tx,
-                                        accountName = data.accountById(tx.accountId)?.name ?: "Cuenta",
-                                        toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
-                                        currencySymbol = data.currencySymbol,
-                                        hideBalances = data.hideBalances,
-                                        onClick = { onEditTransaction(tx) },
-                                        customCategories = data.customCategories
+                                        data = data,
+                                        onEdit = onEditTransaction,
+                                        onSoftDelete = onSoftDeleteTransaction
                                     )
                                 }
                             }
@@ -629,6 +647,135 @@ fun TransactionsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Tarea 2.3 — swipe-to-delete with undo affordance on an active transaction row.
+ * End-to-start swipe reveals the destructive background and triggers the soft
+ * delete (the UndoDelete snackbar is emitted by the existing event flow).
+ */
+@Composable
+private fun SwipeableTransactionRow(
+    tx: TransactionRecord,
+    data: FinanceDashboardData,
+    onEdit: (TransactionRecord) -> Unit,
+    onSoftDelete: (TransactionRecord) -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onSoftDelete(tx)
+                true
+            } else {
+                false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.errorContainer),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    modifier = Modifier.padding(end = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        "Eliminar",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    ) {
+        TransactionRow(
+            tx = tx,
+            accountName = data.accountById(tx.accountId)?.name ?: "Cuenta",
+            toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
+            currencySymbol = data.currencySymbol,
+            hideBalances = data.hideBalances,
+            onClick = { onEdit(tx) },
+            customCategories = data.customCategories
+        )
+    }
+}
+
+/** Card-wrapped variant for the flat (non date-grouped) list. */
+@Composable
+private fun SwipeableTransactionCard(
+    tx: TransactionRecord,
+    data: FinanceDashboardData,
+    onEdit: (TransactionRecord) -> Unit,
+    onSoftDelete: (TransactionRecord) -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onSoftDelete(tx)
+                true
+            } else {
+                false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        MaterialTheme.colorScheme.errorContainer,
+                        RoundedCornerShape(20.dp)
+                    ),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    modifier = Modifier.padding(end = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        "Eliminar",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    ) {
+        EditorialCard {
+            TransactionRow(
+                tx = tx,
+                accountName = data.accountById(tx.accountId)?.name ?: "Cuenta",
+                toAccountName = tx.toAccountId?.let { data.accountById(it)?.name },
+                currencySymbol = data.currencySymbol,
+                hideBalances = data.hideBalances,
+                onClick = { onEdit(tx) },
+                customCategories = data.customCategories
+            )
         }
     }
 }

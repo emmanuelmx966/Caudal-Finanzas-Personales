@@ -9,10 +9,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -29,7 +30,15 @@ data class LocalSecuritySettings(
     val onboardingCompleted: Boolean = false,
     val languageTag: String = "SYSTEM",
     val pinFailedAttempts: Int = 0,
-    val pinLockoutUntilMillis: Long = 0L
+    val pinLockoutUntilMillis: Long = 0L,
+    /** Fase 1 / Tarea 1.1: Material You wallpaper colors on Android 12+ (brand-first default off). */
+    val dynamicColorEnabled: Boolean = false,
+    /**
+     * F3.5 — Read-only mode: disables every financial write on this device
+     * (share the app with partner/kids without edit risk). Reads keep working.
+     * Guarded at the repository layer and toggled only after PIN re-auth.
+     */
+    val readOnlyEnabled: Boolean = false
 ) {
     val hasPin: Boolean get() = pinHash.isNotBlank()
 
@@ -98,6 +107,8 @@ class SecurityPreferences(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language_tag")
         val PIN_FAILED_ATTEMPTS = intPreferencesKey("pin_failed_attempts")
         val PIN_LOCKOUT_UNTIL = longPreferencesKey("pin_lockout_until_millis")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color_enabled")
+        val READ_ONLY = booleanPreferencesKey("read_only_enabled")
     }
 
     val settings: Flow<LocalSecuritySettings> = context.securityDataStore.data.map { prefs ->
@@ -112,7 +123,9 @@ class SecurityPreferences(private val context: Context) {
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
             languageTag = prefs[Keys.APP_LANGUAGE] ?: "SYSTEM",
             pinFailedAttempts = prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0,
-            pinLockoutUntilMillis = prefs[Keys.PIN_LOCKOUT_UNTIL] ?: 0L
+            pinLockoutUntilMillis = prefs[Keys.PIN_LOCKOUT_UNTIL] ?: 0L,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            readOnlyEnabled = prefs[Keys.READ_ONLY] ?: false
         )
     }
 
@@ -149,6 +162,19 @@ class SecurityPreferences(private val context: Context) {
         context.securityDataStore.edit { it[Keys.FONT_SCALE] = key }
     }
 
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    /**
+     * F3.5: read-only mode is a per-device lock. The UI must verify the current
+     * PIN (when one is set) BEFORE calling this — the repository guard depends on
+     * this flag alone, so writing it must be an authenticated action.
+     */
+    suspend fun setReadOnlyEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[Keys.READ_ONLY] = enabled }
+    }
+
     suspend fun setOnboardingCompleted(done: Boolean) {
         context.securityDataStore.edit { it[Keys.ONBOARDING_DONE] = done }
     }
@@ -164,38 +190,26 @@ class SecurityPreferences(private val context: Context) {
      * records to `pbkdf2_v3` (310,000 iterations, fresh CSPRNG salt) upon success.
      * Enforced PIN rate limiting: verification is refused while the account is in
      * lockout, and every failed attempt persists the escalating backoff.
+     *
+     * PERFORMANCE CONTRACT (Fase 0 / Task 0.4 — PIN lag fix):
+     * This function is the ONLY verification entry point and is fully main-safe:
+     * 1. The lockout check reads DataStore with a suspend `first()` (no `runBlocking`).
+     * 2. The CPU-bound PBKDF2 derivation (310,000 iterations) always runs on
+     *    [Dispatchers.Default] via `withContext`, so callers can invoke it directly
+     *    from a Compose coroutine without jank.
      */
     suspend fun verifyPinAsync(rawPin: String, storedBlob: String): Boolean {
         if (storedBlob.isBlank() || rawPin.length != 4) return false
-        if (isPinLockedOut()) return false
-        val outcome = verifyWrappedBlob(rawPin, storedBlob)
+        val nowMillis = System.currentTimeMillis()
+        val prefs = context.securityDataStore.data.first()
+        val lockoutUntil = prefs[Keys.PIN_LOCKOUT_UNTIL] ?: 0L
+        if (nowMillis < lockoutUntil) return false
+        val outcome = withContext(Dispatchers.Default) { verifyWrappedBlob(rawPin, storedBlob) }
         if (outcome.verified) {
             if (outcome.needsUpgrade) setPin(rawPin)
             registerSuccessfulPinUnlock()
         } else {
-            registerFailedPinAttempt()
-        }
-        return outcome.verified
-    }
-
-    /**
-     * Synchronous verification helper used by the Compose LockScreen callback.
-     * Transparently migrates legacy `pbkdf2_v2` hashes to `pbkdf2_v3` on match.
-     * Brute-force resistant: 5 consecutive failures trigger an exponential
-     * lockout (30s → 60s → 120s → 240s → 480s, capped at 15 minutes) that
-     * survives process death; only a successful unlock resets the counter.
-     */
-    fun verifyPin(rawPin: String, storedBlob: String): Boolean {
-        if (storedBlob.isBlank() || rawPin.length != 4) return false
-        if (isPinLockedOut()) return false
-        val outcome = verifyWrappedBlob(rawPin, storedBlob)
-        if (outcome.verified) {
-            if (outcome.needsUpgrade) {
-                runCatching { runBlocking { setPin(rawPin) } }
-            }
-            runCatching { runBlocking { registerSuccessfulPinUnlock() } }
-        } else {
-            runCatching { runBlocking { registerFailedPinAttempt() } }
+            registerFailedPinAttempt(nowMillis)
         }
         return outcome.verified
     }
@@ -209,9 +223,7 @@ class SecurityPreferences(private val context: Context) {
             val attempts = (prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0) + 1
             prefs[Keys.PIN_FAILED_ATTEMPTS] = attempts
             if (attempts >= MAX_ATTEMPTS_BEFORE_LOCKOUT) {
-                val exponent = (attempts - MAX_ATTEMPTS_BEFORE_LOCKOUT).coerceAtMost(5)
-                val lockoutMillis = (LOCKOUT_BASE_MILLIS shl exponent).coerceAtMost(LOCKOUT_MAX_MILLIS)
-                prefs[Keys.PIN_LOCKOUT_UNTIL] = nowMillis + lockoutMillis
+                prefs[Keys.PIN_LOCKOUT_UNTIL] = nowMillis + lockoutMillisForAttempts(attempts)
             }
         }
     }
@@ -224,16 +236,6 @@ class SecurityPreferences(private val context: Context) {
             }
         }
     }
-
-    fun isPinLockedOut(nowMillis: Long = System.currentTimeMillis()): Boolean =
-        pinLockoutRemainingMillis(nowMillis) > 0L
-
-    fun pinLockoutRemainingMillis(nowMillis: Long = System.currentTimeMillis()): Long =
-        runCatching {
-            runBlocking {
-                context.securityDataStore.data.first()[Keys.PIN_LOCKOUT_UNTIL] ?: 0L
-            }
-        }.getOrDefault(0L).let { (it - nowMillis).coerceAtLeast(0L) }
 
     private data class VerifyOutcome(val verified: Boolean, val needsUpgrade: Boolean)
 
@@ -314,6 +316,17 @@ class SecurityPreferences(private val context: Context) {
         fun needsMigration(storedBlob: String): Boolean {
             val (scheme, _) = parseSchemeAndBody(storedBlob) ?: return false
             return scheme == HASH_SCHEME_V2
+        }
+
+        /**
+         * Pure escalation schedule for the PIN brute-force backoff (JVM-testable).
+         * Attempts 1–4 → no lockout; then 30s · 2^(n−5) capped at 15 minutes:
+         * 5→30s, 6→60s, 7→120s, 8→240s, 9→480s, 10+→900s.
+         */
+        fun lockoutMillisForAttempts(attempts: Int): Long {
+            if (attempts < MAX_ATTEMPTS_BEFORE_LOCKOUT) return 0L
+            val exponent = (attempts - MAX_ATTEMPTS_BEFORE_LOCKOUT).coerceAtMost(5)
+            return (LOCKOUT_BASE_MILLIS shl exponent).coerceAtMost(LOCKOUT_MAX_MILLIS)
         }
 
         /**

@@ -44,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -77,7 +78,8 @@ import com.caudal.emmanuelmx.ui.components.CategoryBadge
 import com.caudal.emmanuelmx.ui.components.CaudalBrandHeader
 import com.caudal.emmanuelmx.ui.components.CaudalStaggeredSection
 import com.caudal.emmanuelmx.ui.components.EditorialCard
-import com.caudal.emmanuelmx.ui.components.EmptyStatePanel
+import com.caudal.emmanuelmx.ui.components.CaudalEmptyState
+import com.caudal.emmanuelmx.ui.theme.CaudalIllustration
 import com.caudal.emmanuelmx.ui.components.SectionHeader
 import com.caudal.emmanuelmx.ui.components.StatusPill
 import com.caudal.emmanuelmx.ui.components.TransactionRow
@@ -500,15 +502,25 @@ fun OverviewScreen(
                 )
                 if (data.activeAccounts.isEmpty()) {
                     EditorialCard {
-                        EmptyStatePanel(
+                        CaudalEmptyState(
+                            illustration = CaudalIllustration.EMPTY_ACCOUNTS,
                             title = "Empieza creando tus cuentas",
-                            message = "Agrega efectivo, banco, ahorros o tarjetas para calcular tu patrimonio neto automáticamente.",
-                            actionLabel = stringResource(R.string.action_create_basic_accounts),
-                            onAction = onCreateBasicAccounts,
-                            secondaryActionLabel = "Crear cuenta personalizada",
-                            onSecondaryAction = onAddAccount,
-                            showIllustration = false
+                            message = "Agrega efectivo, banco, ahorros o tarjetas para calcular tu patrimonio neto automáticamente."
                         )
+                        // Secondary creation paths remain one tap away below the
+                        // empty state (CaudalEmptyState exposes a single primary
+                        // action by design).
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            TextButton(onClick = onCreateBasicAccounts) {
+                                Text(stringResource(R.string.action_create_basic_accounts))
+                            }
+                            TextButton(onClick = onAddAccount) {
+                                Text("Crear cuenta personalizada")
+                            }
+                        }
                     }
                 } else {
                     LazyRow(
@@ -666,11 +678,13 @@ fun OverviewScreen(
                 )
                 EditorialCard {
                     if (recentTransactions.isEmpty()) {
-                        EmptyStatePanel(
+                        CaudalEmptyState(
+                            illustration = CaudalIllustration.EMPTY_TRANSACTIONS,
                             title = stringResource(R.string.overview_empty_tx_title),
                             message = stringResource(R.string.overview_empty_tx_msg),
                             actionLabel = stringResource(R.string.overview_empty_tx_cta),
-                            onAction = { onQuickAddTransaction(TransactionType.EXPENSE) }
+                            onAction = { onQuickAddTransaction(TransactionType.EXPENSE) },
+                            testTag = "overview_empty_tx"
                         )
                     } else {
                         Column {

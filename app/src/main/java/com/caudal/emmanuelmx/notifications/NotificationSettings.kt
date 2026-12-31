@@ -23,7 +23,9 @@ data class NotificationPreferences(
     val recurringReminders: Boolean = true,
     val budgetAlerts: Boolean = true,
     val goalReminders: Boolean = true,
-    val safeDayReminder: Boolean = true
+    val safeDayReminder: Boolean = true,
+    /** F3.1: weekly summary delivered every Sunday evening. */
+    val weeklySummary: Boolean = true
 )
 
 data class CachedReminderDebt(
@@ -56,6 +58,9 @@ data class CachedReminderSnapshot(
     val hideBalances: Boolean = false,
     val flagSecureEnabled: Boolean = false,
     val todayExpenseCount: Int = 0,
+    /** F3.1: rolling 7-day totals feeding the Sunday weekly summary. */
+    val weekIncomeCents: Long = 0L,
+    val weekExpenseCents: Long = 0L,
     val debts: List<CachedReminderDebt> = emptyList(),
     val bills: List<CachedReminderBill> = emptyList(),
     val budgets: List<CachedReminderBudget> = emptyList(),
@@ -67,7 +72,8 @@ enum class ReminderChannel(val channelId: String) {
     RECURRING("caudal_recurring"),
     BUDGETS("caudal_budgets"),
     GOALS("caudal_goals"),
-    SAFE_DAY("caudal_safe_day")
+    SAFE_DAY("caudal_safe_day"),
+    WEEKLY("caudal_weekly")
 }
 
 data class ReminderNotification(
@@ -90,7 +96,9 @@ class NotificationStore(private val context: Context) {
         val BUDGETS = booleanPreferencesKey("notif_budgets")
         val GOALS = booleanPreferencesKey("notif_goals")
         val SAFE_DAY = booleanPreferencesKey("notif_safe_day")
+        val WEEKLY = booleanPreferencesKey("notif_weekly")
         val SNAPSHOT_JSON = stringPreferencesKey("notif_snapshot_json")
+        val WEEKLY_LAST_WEEK = stringPreferencesKey("notif_weekly_last_week")
     }
 
     val preferences: Flow<NotificationPreferences> = context.notificationDataStore.data.map { p ->
@@ -100,7 +108,8 @@ class NotificationStore(private val context: Context) {
             recurringReminders = p[Keys.RECURRING] ?: true,
             budgetAlerts = p[Keys.BUDGETS] ?: true,
             goalReminders = p[Keys.GOALS] ?: true,
-            safeDayReminder = p[Keys.SAFE_DAY] ?: true
+            safeDayReminder = p[Keys.SAFE_DAY] ?: true,
+            weeklySummary = p[Keys.WEEKLY] ?: true
         )
     }
 
@@ -115,7 +124,16 @@ class NotificationStore(private val context: Context) {
             p[Keys.BUDGETS] = updated.budgetAlerts
             p[Keys.GOALS] = updated.goalReminders
             p[Keys.SAFE_DAY] = updated.safeDayReminder
+            p[Keys.WEEKLY] = updated.weeklySummary
         }
+    }
+
+    /** Week key already delivered a weekly summary for (F3.1 dedup). */
+    suspend fun getLastWeeklySummaryWeek(): String? =
+        context.notificationDataStore.data.first()[Keys.WEEKLY_LAST_WEEK]
+
+    suspend fun setLastWeeklySummaryWeek(weekKey: String) {
+        context.notificationDataStore.edit { p -> p[Keys.WEEKLY_LAST_WEEK] = weekKey }
     }
 
     suspend fun saveSnapshot(snapshot: CachedReminderSnapshot) {
@@ -144,6 +162,8 @@ class NotificationStore(private val context: Context) {
                 .put("hideBalances", s.hideBalances)
                 .put("flagSecureEnabled", s.flagSecureEnabled)
                 .put("todayExpenseCount", s.todayExpenseCount)
+                .put("weekIncomeCents", s.weekIncomeCents)
+                .put("weekExpenseCents", s.weekExpenseCents)
 
             val debtsArr = JSONArray()
             s.debts.forEach { d ->
@@ -249,6 +269,8 @@ class NotificationStore(private val context: Context) {
                 hideBalances = root.optBoolean("hideBalances", false),
                 flagSecureEnabled = root.optBoolean("flagSecureEnabled", false),
                 todayExpenseCount = root.optInt("todayExpenseCount", 0),
+                weekIncomeCents = root.optLong("weekIncomeCents", 0L),
+                weekExpenseCents = root.optLong("weekExpenseCents", 0L),
                 debts = debts,
                 bills = bills,
                 budgets = budgets,
@@ -257,13 +279,41 @@ class NotificationStore(private val context: Context) {
         }.getOrNull()
 
         /**
+         * Stable week key for the weekly-summary dedup ("YYYY-'W'ww" ISO-style,
+         * week starting Monday so Sunday belongs to the week being summarized).
+         *
+         * Uses the ISO week-YEAR correction (not the calendar year): the last days
+         * of December can belong to week 1 of the next year and the first days of
+         * January to the last week of the previous one — otherwise a Thursday and
+         * the Sunday of the same week would land on different keys and the dedup
+         * would silently break at year boundaries.
+         */
+        fun weekKeyFor(nowMillis: Long): String {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = nowMillis
+                firstDayOfWeek = Calendar.MONDAY
+                setMinimalDaysInFirstWeek(4)
+            }
+            val year = cal.get(Calendar.YEAR)
+            val week = cal.get(Calendar.WEEK_OF_YEAR)
+            val weekYear = when {
+                cal.get(Calendar.MONTH) == Calendar.DECEMBER && week == 1 -> year + 1
+                cal.get(Calendar.MONTH) == Calendar.JANUARY && week >= 52 -> year - 1
+                else -> year
+            }
+            return "$weekYear-W${"%02d".format(week)}"
+        }
+
+        /**
          * Pure-JVM reminder evaluator respecting user toggles and privacy masking
          * (`hideBalances` or `flagSecureEnabled` suppresses all currency figures).
+         * [lastWeeklySummaryWeek] dedups the Sunday summary (one per week).
          */
         fun evaluateReminders(
             snapshot: CachedReminderSnapshot,
             prefs: NotificationPreferences,
-            nowMillis: Long = System.currentTimeMillis()
+            nowMillis: Long = System.currentTimeMillis(),
+            lastWeeklySummaryWeek: String? = null
         ): List<ReminderNotification> {
             if (!prefs.masterEnabled) return emptyList()
             val maskAmounts = snapshot.hideBalances || snapshot.flagSecureEnabled
@@ -394,6 +444,32 @@ class NotificationStore(private val context: Context) {
                         body = "Hoy no registraste salidas de dinero. Excelente disciplina financiera."
                     )
                 )
+            }
+
+            // F3.1 — Weekly summary: every Sunday evening, once per week.
+            if (prefs.weeklySummary &&
+                cal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY &&
+                hour >= 17 &&
+                (snapshot.weekIncomeCents > 0L || snapshot.weekExpenseCents > 0L)
+            ) {
+                val currentWeek = weekKeyFor(nowMillis)
+                if (currentWeek != lastWeeklySummaryWeek) {
+                    val net = snapshot.weekIncomeCents - snapshot.weekExpenseCents
+                    alerts.add(
+                        ReminderNotification(
+                            id = 1600,
+                            channel = ReminderChannel.WEEKLY,
+                            title = "Resumen de tu semana",
+                            body = if (maskAmounts) {
+                                "Abre Caudal para ver el balance de tus últimos 7 días."
+                            } else {
+                                val trend = if (net >= 0) "superávit" else "déficit"
+                                "Últimos 7 días: ingresos ${formatAmount(snapshot.weekIncomeCents)}, " +
+                                    "gastos ${formatAmount(snapshot.weekExpenseCents)} ($trend de ${formatAmount(kotlin.math.abs(net))})."
+                            }
+                        )
+                    )
+                }
             }
 
             return alerts

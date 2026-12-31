@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fase 1 / Tarea 1.3: empty transactions — editorial coin + rows -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp" android:height="120dp"
+    android:viewportWidth="120" android:viewportHeight="120">
+    <!-- backdrop blob -->
+    <path android:fillColor="#F4F3F1"
+        android:pathData="M60,8 C92,8 112,28 112,60 C112,92 92,112 60,112 C28,112 8,92 8,60 C8,28 28,8 60,8 Z"/>
+    <!-- row 1 -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M24,34 h56 a6,6 0 0 1 6,6 v8 a6,6 0 0 1 -6,6 h-56 a6,6 0 0 1 -6,-6 v-8 a6,6 0 0 1 6,-6 Z"/>
+    <path android:fillColor="#2C694E" android:pathData="M30,40 h20 a3,3 0 0 1 0,6 h-20 a3,3 0 0 1 0,-6 Z"/>
+    <!-- row 2 -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M24,58 h56 a6,6 0 0 1 6,6 v8 a6,6 0 0 1 -6,6 h-56 a6,6 0 0 1 -6,-6 v-8 a6,6 0 0 1 6,-6 Z"/>
+    <path android:fillColor="#76B898" android:pathData="M30,64 h26 a3,3 0 0 1 0,6 h-26 a3,3 0 0 1 0,-6 Z"/>
+    <!-- hero coin -->
+    <path android:fillColor="#012D1D"
+        android:pathData="M86,42 a16,16 0 1,0 0.01,0 Z"/>
+    <path android:fillColor="#C1ECD4" android:pathData="M86,50 a8,8 0 1,0 0.01,0 Z"/>
+    <path android:fillColor="#012D1D" android:pathData="M84,52 h4 v6 h-4 Z M82,50 h8 v4 h-8 Z"/>
+    <!-- spark -->
+    <path android:fillColor="#B45309" android:pathData="M94,26 l2.2,5 5,2.2 -5,2.2 -2.2,5 -2.2,-5 -5,-2.2 5,-2.2 Z"/>
+</vector>

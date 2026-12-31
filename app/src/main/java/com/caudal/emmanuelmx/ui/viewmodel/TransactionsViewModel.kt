@@ -2,8 +2,10 @@ package com.caudal.emmanuelmx.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.caudal.emmanuelmx.data.OfflineSyncQueue
 import com.caudal.emmanuelmx.data.ParsedCsvRow
 import com.caudal.emmanuelmx.data.PendingOfflineTransaction
+import com.caudal.emmanuelmx.data.PendingSyncOperation
 import com.caudal.emmanuelmx.data.TransactionRecord
 import com.caudal.emmanuelmx.data.TransactionType
 import com.caudal.emmanuelmx.domain.usecases.ExecuteTransactionUseCase
@@ -17,7 +19,10 @@ import java.util.UUID
 import javax.inject.Inject
 
 /**
- * Orchestrates transaction CRUD, offline-first queueing, undo soft-delete, restore, archive, and CSV batch imports.
+ * Orchestrates transaction CRUD with full offline-first coverage (Fase 0 / Tarea 0.1):
+ * create, edit, soft-delete (undo), restore and permanent-delete all work without
+ * connectivity — the mutation is projected optimistically into the Room cache and
+ * replayed against Firestore by the sync queue when the connection returns.
  */
 @HiltViewModel
 class TransactionsViewModel @Inject constructor(
@@ -50,8 +55,13 @@ class TransactionsViewModel @Inject constructor(
         val reqId = clientRequestId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val message = if (existing == null) "Movimiento registrado" else "Movimiento actualizado"
         viewModelScope.launch {
-            if (existing == null && !sessionState.isOnline.value && userId.isNotBlank() && amountCents > 0L && accountId.isNotBlank()) {
-                sessionState.enqueueOfflineTransaction(
+            val offlineEligible = userId.isNotBlank() &&
+                amountCents > 0L &&
+                accountId.isNotBlank() &&
+                (type != TransactionType.TRANSFER || (!toAccountId.isNullOrBlank() && toAccountId != accountId))
+
+            if (!sessionState.isOnline.value && offlineEligible) {
+                sessionState.applyOfflineOperation(
                     PendingOfflineTransaction(
                         clientRequestId = reqId,
                         userId = userId,
@@ -67,7 +77,10 @@ class TransactionsViewModel @Inject constructor(
                         tags = tags,
                         originalCurrencyCode = originalCurrencyCode,
                         originalAmountCents = originalAmountCents,
-                        exchangeRate = exchangeRate
+                        exchangeRate = exchangeRate,
+                        operation = if (existing == null) PendingSyncOperation.SAVE else PendingSyncOperation.EDIT,
+                        existingDocId = existing?.id,
+                        originalJson = existing?.let { OfflineSyncQueue.encodeOriginalRecord(it) }
                     )
                 )
                 sessionState.emitEvent(
@@ -100,8 +113,8 @@ class TransactionsViewModel @Inject constructor(
                 val isNetworkError = err is IOException ||
                     (err as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
                     (err as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
-                if (existing == null && isNetworkError && userId.isNotBlank()) {
-                    sessionState.enqueueOfflineTransaction(
+                if (isNetworkError && offlineEligible) {
+                    sessionState.applyOfflineOperation(
                         PendingOfflineTransaction(
                             clientRequestId = reqId,
                             userId = userId,
@@ -117,7 +130,10 @@ class TransactionsViewModel @Inject constructor(
                             tags = tags,
                             originalCurrencyCode = originalCurrencyCode,
                             originalAmountCents = originalAmountCents,
-                            exchangeRate = exchangeRate
+                            exchangeRate = exchangeRate,
+                            operation = if (existing == null) PendingSyncOperation.SAVE else PendingSyncOperation.EDIT,
+                            existingDocId = existing?.id,
+                            originalJson = existing?.let { OfflineSyncQueue.encodeOriginalRecord(it) }
                         )
                     )
                     sessionState.emitEvent(
@@ -135,6 +151,43 @@ class TransactionsViewModel @Inject constructor(
     fun softDeleteTransactionWithUndo(tx: TransactionRecord) {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
+            if (!sessionState.isOnline.value) {
+                // Deleting an offline-created transaction that was never pushed:
+                // cancel the queued create instead of queueing a delete for a
+                // document that does not exist server-side.
+                if (sessionState.isPendingCreate(tx)) {
+                    sessionState.cancelOfflineCreate(tx)
+                    sessionState.emitEvent(
+                        FeedbackEvent.UndoDelete("Movimiento eliminado", tx)
+                    )
+                    return@launch
+                }
+                if (userId.isNotBlank() && tx.id.isNotBlank() && !tx.deleted) {
+                    sessionState.applyOfflineOperation(
+                        PendingOfflineTransaction(
+                            clientRequestId = UUID.randomUUID().toString(),
+                            userId = userId,
+                            type = tx.transactionType,
+                            amountCents = tx.amountCents,
+                            categoryKey = tx.categoryKey,
+                            accountId = tx.accountId,
+                            toAccountId = tx.toAccountId,
+                            note = tx.note,
+                            dateMillis = tx.dateMillis,
+                            feeCents = tx.feeCents,
+                            subcategory = tx.subcategory,
+                            tags = tx.tags,
+                            operation = PendingSyncOperation.SOFT_DELETE,
+                            existingDocId = tx.id,
+                            originalJson = OfflineSyncQueue.encodeOriginalRecord(tx)
+                        )
+                    )
+                    sessionState.emitEvent(
+                        FeedbackEvent.UndoDelete("Movimiento enviado a la papelera (se sincronizará al reconectarte)", tx)
+                    )
+                    return@launch
+                }
+            }
             executeTransactionUseCase.softDelete(userId, tx)
                 .onSuccess {
                     sessionState.emitEvent(
@@ -152,6 +205,40 @@ class TransactionsViewModel @Inject constructor(
     fun restoreTransaction(tx: TransactionRecord) {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
+            if (!sessionState.isOnline.value && userId.isNotBlank() && tx.id.isNotBlank()) {
+                // UNDO of an optimistic offline soft-delete: cancel the queued
+                // delete instead of queueing a restore for a still-active doc.
+                if (sessionState.cancelPendingSoftDelete(tx)) {
+                    sessionState.emitEvent(FeedbackEvent.Message("Movimiento restaurado", haptic = true))
+                    return@launch
+                }
+                // Restoring a transaction that was already deleted server-side:
+                // queue a RESTORE replay (the tx is rendered from the trash view,
+                // so it carries deleted = true).
+                if (tx.deleted) {
+                    sessionState.applyOfflineOperation(
+                        PendingOfflineTransaction(
+                            clientRequestId = UUID.randomUUID().toString(),
+                            userId = userId,
+                            type = tx.transactionType,
+                            amountCents = tx.amountCents,
+                            categoryKey = tx.categoryKey,
+                            accountId = tx.accountId,
+                            toAccountId = tx.toAccountId,
+                            note = tx.note,
+                            dateMillis = tx.dateMillis,
+                            feeCents = tx.feeCents,
+                            subcategory = tx.subcategory,
+                            tags = tx.tags,
+                            operation = PendingSyncOperation.RESTORE,
+                            existingDocId = tx.id,
+                            originalJson = OfflineSyncQueue.encodeOriginalRecord(tx)
+                        )
+                    )
+                    sessionState.emitEvent(FeedbackEvent.Message("Movimiento restaurado (pendiente de sincronizar)", haptic = true))
+                    return@launch
+                }
+            }
             sessionState.runMutation("Movimiento restaurado", haptic = true) {
                 executeTransactionUseCase.restore(userId, tx)
             }
@@ -161,6 +248,29 @@ class TransactionsViewModel @Inject constructor(
     fun permanentlyDeleteTransaction(tx: TransactionRecord) {
         val userId = sessionState.currentUserId()
         viewModelScope.launch {
+            if (!sessionState.isOnline.value && userId.isNotBlank() && tx.id.isNotBlank()) {
+                sessionState.applyOfflineOperation(
+                    PendingOfflineTransaction(
+                        clientRequestId = UUID.randomUUID().toString(),
+                        userId = userId,
+                        type = tx.transactionType,
+                        amountCents = tx.amountCents,
+                        categoryKey = tx.categoryKey,
+                        accountId = tx.accountId,
+                        toAccountId = tx.toAccountId,
+                        note = tx.note,
+                        dateMillis = tx.dateMillis,
+                        feeCents = tx.feeCents,
+                        subcategory = tx.subcategory,
+                        tags = tx.tags,
+                        operation = PendingSyncOperation.PERMANENT_DELETE,
+                        existingDocId = tx.id,
+                        originalJson = OfflineSyncQueue.encodeOriginalRecord(tx)
+                    )
+                )
+                sessionState.emitEvent(FeedbackEvent.Message("Archivado definitivamente (pendiente de sincronizar)"))
+                return@launch
+            }
             sessionState.runMutation("Archivado definitivamente") {
                 executeTransactionUseCase.permanentlyDelete(userId, tx)
             }

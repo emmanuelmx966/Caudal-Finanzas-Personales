@@ -1,0 +1,27 @@
+# Local hygiene hooks (Tarea 0.3). Install once with:
+#   pip install pre-commit && pre-commit install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: \.(md|svg)$
+      - id: end-of-file-fixer
+        exclude: \.(md|svg)$
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-json
+        exclude: firebase-blueprint.json
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+      - id: detect-private-key
+
+  # Secrets hygiene: never let keystore material or Firebase configs land in git.
+  - repo: local
+    hooks:
+      - id: forbid-secrets
+        name: forbid committed secrets/keystores
+        entry: bash -c '! git diff --cached --name-only | grep -qE "(google-services\.json|keystore\.properties|caudal-release\.keystore|\.env$|local\.properties)" || (echo "ERROR: archivo sensible detectado en el commit (regla v2.1.0 de aislamiento de entornos)"; exit 1)'
+        language: system
+        pass_filenames: false
